@@ -23,6 +23,9 @@ inputs:
   browser:
     description: Require verified selected SKU, price and currency using Playwright
     default: 'false'
+  local:
+    description: Restrict both origins to literal loopback addresses for runner-local tests
+    default: 'false'
   rps:
     description: Requests per second per HTTP collector
     default: '2'
@@ -68,6 +71,7 @@ runs:
         BUILD: ${{ inputs.build }}
         BASELINE: ${{ inputs.baseline-build }}
         BROWSER: ${{ inputs.browser }}
+        LOCAL_ONLY: ${{ inputs.local }}
         RPS: ${{ inputs.rps }}
         DEADLINE: ${{ inputs.deadline }}
       run: |
@@ -78,6 +82,11 @@ runs:
         opts=()
         case "$BROWSER" in
           true) opts=(--require-ui --browser-script "$GITHUB_ACTION_PATH/e2e/variants.cjs");;
+          false) ;;
+          *) exit 3;;
+        esac
+        case "$LOCAL_ONLY" in
+          true) opts+=(--local);;
           false) ;;
           *) exit 3;;
         esac
