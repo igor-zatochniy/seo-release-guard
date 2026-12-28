@@ -1,0 +1,385 @@
+package guard
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/igor-zatochniy/seo-release-guard/internal/crawler"
+	"github.com/igor-zatochniy/seo-release-guard/internal/robots"
+	"golang.org/x/time/rate"
+)
+
+type Options struct {
+	Workers, RPS, Retries        int
+	Timeout                      time.Duration
+	Local, AmbiguousHeaders      bool
+	Authorization, BrowserScript string
+}
+
+func Defaults() Options { return Options{Workers: 4, RPS: 2, Retries: 1, Timeout: 10 * time.Second} }
+
+type MapFacts struct {
+	Listed         map[string]bool
+	Complete       bool
+	Issue          string
+	Files, Entries int
+}
+type Snapshot struct {
+	Schema                        int
+	PlanHash, Origin, Build, Time string
+	Verified                      bool
+	Pages                         map[string]Facts
+	Sitemap                       MapFacts
+	Requests                      int64
+	Fatal                         string
+}
+type scanner struct {
+	p             *Plan
+	opts          Options
+	origin, build string
+	client        *http.Client
+	limit         *rate.Limiter
+	count         atomic.Int64
+	confirmed     atomic.Int64
+	wrongBuild    atomic.Bool
+	cancel        context.CancelFunc
+}
+type response struct {
+	code    int
+	h       http.Header
+	data    []byte
+	problem string
+}
+
+func (p *Plan) Scan(ctx context.Context, origin, build string, o Options) (Snapshot, error) {
+	origin, e := Origin(origin)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	u, _ := url.Parse(origin)
+	if o.Local {
+		ip, e := netip.ParseAddr(u.Hostname())
+		if e != nil || !ip.IsLoopback() {
+			return Snapshot{}, errors.New("local mode accepts literal loopback origins only")
+		}
+	}
+	if o.Authorization != "" && u.Scheme != "https" && !o.Local {
+		return Snapshot{}, errors.New("authorization requires HTTPS")
+	}
+	if o.Workers < 1 || o.Workers > 32 || o.RPS < 1 || o.RPS > 500 || o.Retries < 0 || o.Retries > 3 || o.Timeout <= 0 || o.Timeout > time.Minute {
+		return Snapshot{}, errors.New("invalid workers (1..32), rps (1..500), retries (0..3) or timeout (0..1m)")
+	}
+	if p.Policy.BuildHeader != "" && !buildID.MatchString(build) || p.Policy.BuildHeader == "" && build != "" {
+		return Snapshot{}, errors.New("build ID and policy build_header must be specified together")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	tr := crawler.NewHTTPTransport(crawler.TransportConfig{Workers: o.Workers, AllowPrivateTargets: o.Local}, o.Timeout)
+	defer tr.CloseIdleConnections()
+	sc := scanner{p: p, opts: o, origin: origin, build: build, limit: rate.NewLimiter(rate.Limit(o.RPS), 1), cancel: cancel,
+		client: &http.Client{Transport: tr, Timeout: o.Timeout, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}
+	s := Snapshot{Schema: 1, PlanHash: p.Hash, Origin: origin, Build: build, Time: time.Now().UTC().Format(time.RFC3339), Pages: map[string]Facts{}}
+	var google, agent *robots.Policy
+	rb := sc.fetch(ctx, "/robots.txt", robots.MaxPolicyBytes)
+	if rb.problem == "" && (rb.code == 200 || rb.code == 404 || rb.code == 410) {
+		body := ""
+		if rb.code == 200 {
+			body = string(rb.data)
+		}
+		if !strings.Contains(strings.ToLower(body), "<html") {
+			google, _ = robots.CompilePolicyContext(ctx, body, "Googlebot")
+			agent, _ = robots.CompilePolicyContext(ctx, body, "SEOReleaseGuard")
+		}
+	}
+	out := make([]Facts, len(p.Cases))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(o.Workers, len(out)) {
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(out) {
+					return
+				}
+				c := p.Cases[i]
+				u, _ := url.Parse(c.Path)
+				f := Facts{}
+				if google != nil {
+					if ok, err := google.AllowsURLContext(ctx, u); err == nil {
+						f.Robots = "deny"
+						if ok {
+							f.Robots = "allow"
+						}
+					}
+				}
+				if !allowed(ctx, agent, u) {
+					f.Problem = "robots policy unavailable or disallows collector"
+					out[i] = f
+					continue
+				}
+				r := sc.fetch(ctx, c.Path, 4<<20)
+				f.Status = r.code
+				f.Problem = r.problem
+				if r.problem == "" {
+					if r.code >= 300 && r.code < 400 {
+						base, _ := url.Parse(p.Policy.PublicOrigin + c.Path)
+						f.Location = p.ref(base, r.h.Get("Location"), false)
+					} else if r.code == 200 {
+						p.extract(&f, c, r.h, r.data, origin, o.AmbiguousHeaders)
+					}
+				}
+				out[i] = f
+			}
+		})
+	}
+	wg.Wait()
+	for i, c := range p.Cases {
+		s.Pages[c.ID] = out[i]
+	}
+	if len(p.Policy.Sitemaps) > 0 {
+		s.Sitemap = sc.maps(ctx, agent)
+	}
+	if sc.wrongBuild.Load() {
+		s.Fatal = "deployment header missing, mixed or different from expected build"
+	}
+	s.Requests = sc.count.Load()
+	if build != "" && s.Fatal == "" && sc.confirmed.Load() > 0 {
+		s.Verified = true
+	}
+	if s.Fatal == "" && o.BrowserScript != "" {
+		p.browser(ctx, &s, o)
+	}
+	return s, nil
+}
+func allowed(ctx context.Context, pol *robots.Policy, u *url.URL) bool {
+	if pol == nil {
+		return false
+	}
+	yes, err := pol.AllowsURLContext(ctx, u)
+	return err == nil && yes
+}
+func (s *scanner) fetch(ctx context.Context, path string, size int64) response {
+	for attempt := 0; ; attempt++ {
+		if err := s.limit.Wait(ctx); err != nil {
+			return response{problem: "time budget exhausted"}
+		}
+		req, e := http.NewRequestWithContext(ctx, http.MethodGet, s.origin+path, nil)
+		if e != nil {
+			return response{problem: "invalid request"}
+		}
+		req.Header.Set("User-Agent", "SEOReleaseGuard/1.0")
+		if s.opts.Authorization != "" {
+			req.Header.Set("Authorization", s.opts.Authorization)
+		}
+		s.count.Add(1)
+		resp, err := s.client.Do(req)
+		var r response
+		wait := time.Duration(attempt+1) * 200 * time.Millisecond
+		if err != nil {
+			r.problem = "network error or timeout"
+		} else {
+			r.h = resp.Header
+			r.code = resp.StatusCode
+			if r.code == 429 || r.code == 401 || r.code == 403 || r.code == 407 {
+				r.problem = "access or rate limit"
+			}
+			if h := s.p.Policy.BuildHeader; h != "" && r.problem == "" {
+				values := r.h.Values(h)
+				if len(values) != 1 || values[0] != s.build {
+					s.wrongBuild.Store(true)
+					s.cancel()
+					resp.Body.Close()
+					return response{problem: "wrong build"}
+				}
+				s.confirmed.Add(1)
+			}
+			if r.code == 200 {
+				r.data, err = boundedRead(resp.Body, size)
+				if err != nil {
+					r.problem = "incomplete response or size limit"
+				}
+			}
+			resp.Body.Close()
+			if after := r.h.Get("Retry-After"); after != "" {
+				if n, e := strconv.Atoi(after); e == nil && n >= 0 {
+					if n > 30 {
+						return r
+					}
+					wait = time.Duration(n) * time.Second
+				} else if t, e := http.ParseTime(after); e == nil {
+					wait = time.Until(t)
+				}
+			}
+		}
+		if attempt >= s.opts.Retries || r.code != 429 && r.code < 500 && err == nil || wait > s.opts.Timeout {
+			return r
+		}
+		select {
+		case <-ctx.Done():
+			return response{problem: "time budget exhausted"}
+		case <-time.After(wait):
+		}
+	}
+}
+
+// Only child sitemap paths on the declared public origin may be requested.
+// A listed page is never fetched unless it was selected independently in the plan.
+func (s *scanner) maps(ctx context.Context, agent *robots.Policy) MapFacts {
+	m := MapFacts{Listed: map[string]bool{}, Complete: true}
+	todo := append([]string{}, s.p.Policy.Sitemaps...)
+	seen := map[string]bool{}
+	remaining := int64(100 << 20)
+	for len(todo) > 0 {
+		path := todo[0]
+		todo = todo[1:]
+		if seen[path] || m.Files >= 64 || remaining < 1 || ctx.Err() != nil {
+			m.Complete = false
+			break
+		}
+		seen[path] = true
+		m.Files++
+		u, _ := url.Parse(path)
+		if !allowed(ctx, agent, u) {
+			m.Complete = false
+			continue
+		}
+		r := s.fetch(ctx, path, min(remaining, 50<<20))
+		if r.problem != "" {
+			m.Complete = false
+			continue
+		}
+		if r.code != 200 {
+			m.Issue = fmt.Sprintf("sitemap HTTP %d", r.code)
+			m.Complete = false
+			continue
+		}
+		var reader io.Reader = bytes.NewReader(r.data)
+		if bytes.HasPrefix(r.data, []byte{0x1f, 0x8b}) {
+			gz, e := gzip.NewReader(reader)
+			if e != nil {
+				m.Complete = false
+				m.Issue = "invalid gzip"
+				continue
+			}
+			reader = gz
+		}
+		lr := &io.LimitedReader{R: reader, N: min(remaining, 50<<20) + 1}
+		initial := lr.N
+		d := xml.NewDecoder(lr)
+		var stack []string
+		root := ""
+		entries := 0
+		loc := false
+		for {
+			token, e := d.Token()
+			if lr.N <= 0 || ctx.Err() != nil {
+				m.Complete = false
+				break
+			}
+			if e == io.EOF {
+				if root == "" || entries == 0 {
+					m.Issue = "empty sitemap"
+				}
+				break
+			}
+			if e != nil {
+				m.Issue = "invalid XML"
+				m.Complete = false
+				break
+			}
+			switch v := token.(type) {
+			case xml.StartElement:
+				if len(stack) == 0 {
+					if root != "" || v.Name.Local != "sitemapindex" && v.Name.Local != "urlset" {
+						m.Issue = "invalid sitemap root"
+						m.Complete = false
+						return m
+					}
+					root = v.Name.Local
+				}
+				if len(stack) == 1 {
+					loc = false
+					if root == "urlset" && v.Name.Local != "url" || root == "sitemapindex" && v.Name.Local != "sitemap" {
+						m.Issue = "invalid sitemap entry"
+					}
+				}
+				if len(stack) >= 32 {
+					m.Complete = false
+					return m
+				}
+				if len(stack) == 2 && v.Name.Local == "loc" && v.Name.Space == stack[0] {
+					if loc {
+						m.Issue = "duplicate loc"
+					}
+					loc = true
+					var raw string
+					if e = d.DecodeElement(&raw, &v); e != nil {
+						m.Complete = false
+						if lr.N > 0 {
+							m.Issue = "invalid loc XML"
+						}
+						return m
+					}
+					entries++
+					if entries > 50000 {
+						m.Issue = "too many sitemap entries"
+						m.Complete = false
+						return m
+					}
+					raw = strings.TrimSpace(raw)
+					ref, e := url.Parse(raw)
+					if e != nil || ref.User != nil || ref.Fragment != "" || ref.Scheme+"://"+ref.Host != s.p.Policy.PublicOrigin || !validPath(ref.RequestURI()) {
+						m.Issue = "invalid or non-public loc"
+						continue
+					}
+					path := ref.RequestURI()
+					if root == "sitemapindex" {
+						if len(todo) >= 64 {
+							m.Complete = false
+							return m
+						}
+						todo = append(todo, path)
+					} else {
+						m.Entries++
+						if c, ok := s.p.ByPath[path]; ok {
+							m.Listed[c.ID] = true
+						}
+						if ref.Query().Has("sku") {
+							m.Issue = "variant SKU listed in sitemap"
+						}
+					}
+					continue
+				}
+				if len(stack) == 0 {
+					stack = append(stack, v.Name.Space)
+				} else {
+					stack = append(stack, v.Name.Local)
+				}
+			case xml.EndElement:
+				if len(stack) == 2 && !loc {
+					m.Issue = "missing loc"
+				}
+				stack = stack[:len(stack)-1]
+			case xml.CharData:
+				if len(stack) == 0 && len(bytes.TrimSpace(v)) > 0 {
+					m.Issue = "data outside root"
+				}
+			}
+		}
+		remaining -= initial - lr.N
+	}
+	return m
+}

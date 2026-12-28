@@ -1,0 +1,109 @@
+# SEO Release Guard
+
+[![Guard verification](https://github.com/igor-zatochniy/seo-release-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/igor-zatochniy/seo-release-guard/actions/workflows/ci.yml)
+![Go 1.26](https://img.shields.io/badge/Go-1.26-007d9c)
+[![License MIT](https://img.shields.io/badge/license-MIT-265343)](LICENSE)
+
+**Catch technical SEO regressions before a storefront goes live.** This Go CLI compares production with a preview, tests both against a reviewed catalog and YAML policy, and returns a release decision with URL-level evidence.
+
+A product team needs to fix eight variant canonicals. Seven now point at the right parent. The last variant still points to itself. A regression-only check sees zero new defects. Guard can block the rollout until the eighth fix ships.
+
+![A blocked release with seven fixes and one remaining variant](docs/report.png)
+
+[Run the demo](#run-the-demo) · [Write a policy](docs/policy.md) · [Protect a deployment](docs/github-actions.md) · [Review the design and tests](docs/design.md)
+
+## Run the demo
+
+Use Go 1.26 or later. The demo starts two temporary storefronts on loopback and uses an embedded inventory. No credentials, database or external shop required.
+
+```sh
+go build -trimpath -o seo-guard ./cmd/seo-guard
+./seo-guard demo --scenario partial --out out/partial
+```
+
+The second command intentionally returns **1**. Open `out/partial/report.html` locally. Expand the first result to compare the expected parent, production canonical and candidate canonical. On Windows build with `-o seo-guard.exe` and run `.\seo-guard.exe`.
+
+```sh
+./seo-guard demo --scenario fixed --out out/fixed
+./seo-guard explain --result out/partial/result.json --case sencha-uk-S100
+```
+
+| Scenario | Why it matters | Expected exit |
+|---|---|---|
+| `unchanged` | All eight variants still have the original defect | 1 |
+| `partial` | Seven fixed, one existing issue, no new regressions | 1 |
+| `fixed` | Eight intended changes accepted | 0 |
+| `rollback` | A new defect after the baseline was fixed | 1 |
+| `link257` | A forbidden variant link appears after 256 other links | 1 |
+| `incomplete` | One child sitemap cannot be checked | 2 |
+| `mixed` | Two deployment IDs appear in one run | 3 |
+| `wrong-weight` | Browser selects the wrong variant despite valid metadata | 1 with mandatory browser checks |
+
+The [sample storefront](examples/storefront) uses synthetic pages, prices and identifiers. Its 20 cases include localized products, variants, independent landing pages, navigation, a redirect and a retired URL.
+
+## What Guard checks
+
+- Exact HTTP status and first redirect destination, including expected 301 and 404 cases.
+- Server HTML canonical count and target, HTTP Link conflicts, parent identity, language, chains and cycles among observed pages.
+- Googlebot path rules, robots meta and scoped X-Robots-Tag directives.
+- XML sitemap indexes, gzip, membership and accidental SKU listings. Internal links are checked as the HTML is parsed.
+- HTML hreflang clusters, including missing translations and return links.
+- Product identity in JSON-LD, including graphs and a supported subset of ProductGroup references.
+- Optional Playwright checks for selected SKU, displayed price and currency through a defined markup contract.
+
+The scanner requests a reviewed inventory. Removing a variant from sitemap and navigation cannot silently remove its test. A pass applies to the selected URLs and enabled assertions. It cannot predict what a search engine will index.
+
+## Check your deployment
+
+Copy the [policy](examples/storefront/guard.yaml) and [catalog](examples/storefront/catalog.csv) together. Replace the example origins, URLs, selectors and identities with your own. Both environments must expose the configured build header on every checked response, including maps, robots.txt and expected redirects or errors.
+
+```sh
+./seo-guard validate --config seo/guard.yaml
+./seo-guard plan --config seo/guard.yaml
+./seo-guard check --config seo/guard.yaml \
+  --production https://shop.example --candidate https://preview.example \
+  --baseline-build live-27 --build candidate-28 --out out/release-28
+```
+
+With the example policy, every category must retain its indexing permissions and every duplicate variant must declare the approved public parent. The release check can accept all eight changed canonicals while blocking a single unchanged one.
+
+| Exit | Verdict | Meaning |
+|---:|---|---|
+| 0 | PASSED | All mandatory checks passed within the selected scope |
+| 1 | BLOCKED | At least one confirmed blocking violation |
+| 2 | INCONCLUSIVE | Required evidence missing |
+| 3 | ERROR | Invalid inputs, mixed builds or execution failure |
+
+The [composite action](action.yml) and [reusable workflow](.github/workflows/storefront.yml) include reporting, a single updated PR comment for same-repository PRs and an explicit approval tied to a build ID. Connect your deployment job to that approval and protect the branch. See [GitHub Actions setup](docs/github-actions.md).
+
+## Browser checks
+
+The default profile reports eight advisory warnings if browser evidence is absent. Use Node.js 22+ and Playwright to make the selection contract mandatory.
+
+```sh
+npm ci --prefix e2e --ignore-scripts
+npx --prefix e2e playwright install chromium
+./seo-guard demo --scenario wrong-weight --require-ui \
+  --browser-script e2e/variants.cjs --out out/browser
+```
+
+To use a local browser executable, set `GUARD_CHROME`. The included adapter expects a visible element with `data-selected-sku`, `data-price` and `data-currency`. Adapt it to your own storefront and verify readiness before reading dynamic prices.
+
+## Replay and test
+
+```sh
+./seo-guard replay --config examples/storefront/guard.yaml \
+  --baseline out/partial/baseline.json --snapshot out/partial/candidate.json \
+  --out out/replayed
+
+go vet ./...
+go test -race -count=1 ./...
+node --test integration/ci.test.cjs
+node e2e/verify.cjs ./seo-guard out/e2e
+```
+
+Replay requires the same contract, catalog and browser mode. Offline results are diagnostic. The browser suite requires the dependencies above. [Testing details and limits](docs/design.md) include the opt-in 10,000 URL test.
+
+## License and credits
+
+MIT © Igor Zatochniy. Selected network, routing, robots and international SEO code and tests come from my [SEO Auditor](https://github.com/igor-zatochniy/seo-auditor) under MIT. Guard has its own policy evaluator, collectors, storefront and release workflow. [Dependency notices](docs/licenses) accompany the Go binary.

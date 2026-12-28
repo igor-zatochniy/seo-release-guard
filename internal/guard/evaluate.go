@@ -1,0 +1,308 @@
+package guard
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+type Row struct {
+	Evidence                                          string `json:",omitempty"`
+	Rule, Case, Role, URL, Check, Mode, Severity      string
+	Expected, Before, Actual, State, Change, Decision string
+}
+type Result struct {
+	Inventory                                                                        int
+	Schema                                                                           int
+	Version, Profile, PlanHash, Build, BaselineBuild, Time, Verdict, Reason          string
+	Code, Cases, Received, Requests, Blockers, Unknown, Fixed, Warnings, Regressions int
+	Verified                                                                         bool
+	Rows                                                                             []Row
+}
+type observation struct{ state, actual string }
+
+func unknown(s string) observation { return observation{"unknown", s} }
+func observed(ok bool, s string) observation {
+	if ok {
+		return observation{"pass", s}
+	}
+	return observation{"fail", s}
+}
+func (p *Plan) expected(r Rule, c Case) string {
+	switch r.Check {
+	case "http":
+		m := fmt.Sprint(c.Status)
+		if c.Redirect != "" {
+			m += " → " + p.target(c.Redirect)
+		}
+		return m
+	case "canonical":
+		id := c.ID
+		if c.Parent != "" {
+			id = c.Parent
+		}
+		return "1 HTML → " + p.Policy.PublicOrigin + p.target(id)
+	case "product":
+		return "Product · " + c.Product
+	case "variant_ui":
+		return c.SKU + " · " + c.Price + " " + c.Currency
+	case "marker":
+		return "page marker " + c.Marker
+	case "hreflang":
+		return "reciprocal " + c.Group
+	}
+	return r.Expect
+}
+
+func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
+	f, ok := s.Pages[c.ID]
+	if r.Check == "sitemap" {
+		m := s.Sitemap
+		if r.Expect == "clean" {
+			if m.Issue != "" {
+				return observed(false, m.Issue)
+			}
+			if !m.Complete {
+				return unknown("incomplete sitemap")
+			}
+			return observed(true, fmt.Sprintf("%d files · %d entries", m.Files, m.Entries))
+		}
+		if m.Listed[c.ID] {
+			return observed(r.Expect == "present", "present")
+		}
+		if !m.Complete {
+			return unknown("incomplete sitemap")
+		}
+		return observed(r.Expect == "absent", "absent")
+	}
+	if !ok {
+		return unknown("no observation")
+	}
+	if r.Check == "robots" {
+		if f.Robots == "" {
+			return unknown("no robots policy")
+		}
+		return observed(f.Robots == r.Expect, f.Robots)
+	}
+	if f.Problem != "" || f.Status == 0 {
+		return unknown(f.Problem)
+	}
+	if r.Check == "http" {
+		a := fmt.Sprint(f.Status)
+		if f.Status >= 300 && f.Status < 400 {
+			a += " → " + p.target(f.Location)
+		}
+		return observed(f.Status == c.Status && c.Redirect == f.Location, a)
+	}
+	if f.Status != 200 {
+		return observation{"skip", "requires HTTP 200"}
+	}
+	if !f.HTML {
+		return unknown("incomplete HTML")
+	}
+	if c.Marker != "" && !f.Marker && r.Check != "marker" {
+		return unknown("unexpected template or login page")
+	}
+	switch r.Check {
+	case "canonical":
+		state, a := p.canon(f, c)
+		return observation{state, a}
+	case "indexing":
+		if f.Index == "" {
+			return unknown("unattributed noindex header")
+		}
+		return observed((f.Index == "open") == (r.Expect == "open"), f.Index)
+	case "links":
+		if f.Links > 0 {
+			return observed(false, fmt.Sprintf("%d SKU links · %s", f.Links, f.FirstSKU))
+		}
+		return observed(true, "no SKU links")
+	case "marker":
+		if f.Marker {
+			return observed(true, c.Marker)
+		}
+		return unknown("page identity not confirmed")
+	case "product":
+		if f.Product == "unknown" || f.Product == "" {
+			return unknown("incomplete or ambiguous JSON-LD")
+		}
+		return observed(f.Product == "main", f.Product)
+	case "variant_ui":
+		if f.UI == "" {
+			return unknown("browser observation missing")
+		}
+		return observed(f.UI == "selected", f.UI)
+	case "hreflang":
+		if f.LangProblem == "limit" {
+			return unknown("too many alternates")
+		}
+		if f.LangProblem != "" {
+			return observed(false, f.LangProblem)
+		}
+		expected := p.Groups[c.Group]
+		langs := make([]string, 0, len(expected))
+		for lang := range expected {
+			langs = append(langs, lang)
+		}
+		slices.Sort(langs)
+		missing := false
+		for _, lang := range langs {
+			other := p.ByPath[expected[lang]]
+			if f.Alternates[lang] != other.ID {
+				return observed(false, "incorrect/missing "+lang+" → "+p.target(other.ID))
+			}
+			alt := s.Pages[other.ID]
+			if alt.Problem != "" || !alt.HTML || alt.Status != 200 || alt.LangProblem == "limit" || other.Marker != "" && !alt.Marker {
+				missing = true
+				continue
+			}
+			if alt.Alternates[c.Locale] != c.ID {
+				return observed(false, "no return from "+p.target(other.ID))
+			}
+		}
+		for lang, id := range f.Alternates {
+			if lang != "x-default" && expected[lang] == "" || p.ByID[id].ID == "" {
+				return observed(false, "unexpected or unlisted alternate")
+			}
+		}
+		if missing {
+			return unknown("alternate not verified")
+		}
+		return observed(true, "reciprocal")
+	}
+	return unknown("unsupported check")
+}
+
+func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
+	res := Result{Schema: 1, Version: Version, Profile: p.Policy.Profile, PlanHash: p.Hash, Build: candidate.Build, BaselineBuild: base.Build, Time: now.UTC().Format(time.RFC3339), Cases: len(p.Cases), Requests: int(base.Requests + candidate.Requests), Verified: candidate.Verified}
+	res.Inventory = p.Policy.RequiredCases
+	for _, s := range []Snapshot{base, candidate} {
+		if s.Schema != 1 || s.PlanHash != p.Hash || s.Fatal != "" || p.Policy.BuildHeader != "" && s.Build == "" {
+			res.Code = 3
+			res.Verdict = "ERROR"
+			res.Reason = "snapshot incompatible with plan"
+			if s.Fatal != "" {
+				res.Reason = s.Fatal
+			}
+			return res
+		}
+	}
+	for _, c := range p.Cases {
+		f := candidate.Pages[c.ID]
+		if f.Problem == "" && f.Status != 0 {
+			res.Received++
+		}
+	}
+	for _, r := range p.Policy.Rules {
+		var fail []int
+		for _, id := range p.Matches[r.ID] {
+			c := p.ByID[id]
+			before, after := p.observe(base, r, c), p.observe(candidate, r, c)
+			row := Row{Rule: r.ID, Case: id, URL: p.Display(c.Path), Role: c.Role, Check: r.Check, Severity: r.Severity, Mode: r.Mode, Expected: p.expected(r, c), Before: before.actual, Actual: after.actual, State: after.state, Decision: "pass", Change: "stable"}
+			blocking := r.Mode != "observe" && r.Severity == "critical"
+			if r.Check == "canonical" && candidate.Pages[id].HTML {
+				row.Evidence = p.canonicalEvidence(candidate, c)
+			}
+			if before.state == "unknown" || before.state == "skip" {
+				row.Change = "no baseline"
+			}
+			switch after.state {
+			case "skip":
+				row.Decision = "skip"
+				row.Change = "dependency"
+			case "pass":
+				if before.state == "fail" {
+					row.Change = "fixed"
+					res.Fixed++
+				} else if before.state == "pass" && before.actual != after.actual {
+					row.Change = "allowed"
+				}
+				if r.Mode == "no_regression" && before.state == "unknown" {
+					row.Decision = "unknown"
+				}
+			case "unknown":
+				row.Change = "unverified"
+				row.Decision = "unknown"
+			case "fail":
+				if before.state == "fail" && after.actual == before.actual {
+					row.Change = "existing"
+				} else if before.state == "pass" || before.state == "fail" {
+					row.Change = "regression"
+					res.Regressions++
+				}
+				row.Decision = "warning"
+				if blocking && (r.Mode == "require" || row.Change == "regression") {
+					row.Decision = "block"
+				}
+				if r.Mode == "no_regression" && row.Change == "no baseline" {
+					row.Decision = "unknown"
+				}
+				for _, x := range p.Policy.Exceptions {
+					if x.Rule == r.ID && x.Case == id && x.Actual == after.actual && x.Until >= now.UTC().Format(Day) && row.Decision != "unknown" {
+						row.Decision = "waived"
+						row.Evidence += fmt.Sprintf(" · Waiver %s · %s · %s through %s UTC", x.Ticket, x.Owner, x.Reason, x.Until)
+						break
+					}
+				}
+				if row.Decision == "block" {
+					fail = append(fail, len(res.Rows))
+				}
+			}
+			if row.Decision == "unknown" && (!blocking || r.OnUnknown == "report") {
+				row.Decision = "warning"
+			}
+			res.Rows = append(res.Rows, row)
+		}
+		if t := r.Threshold; t != nil {
+			count, pct := len(fail) >= t.Count, len(fail)*100 >= t.Percent*len(p.Matches[r.ID])
+			if !(t.Operator == "and" && count && pct || t.Operator == "or" && (count || pct)) {
+				for _, i := range fail {
+					res.Rows[i].Decision = "warning"
+				}
+			}
+		}
+	}
+	for _, row := range res.Rows {
+		switch row.Decision {
+		case "block":
+			res.Blockers++
+		case "unknown":
+			res.Unknown++
+		case "waived", "warning":
+			res.Warnings++
+		}
+	}
+	switch {
+	case res.Blockers > 0:
+		res.Code = 1
+		res.Verdict = "BLOCKED"
+		res.Reason = "required contract violated"
+	case res.Unknown > 0:
+		res.Code = 2
+		res.Verdict = "INCONCLUSIVE"
+		res.Reason = "missing mandatory evidence"
+	default:
+		res.Verdict = "PASSED"
+		res.Reason = "required checks satisfied"
+	}
+	return res
+}
+func (r Result) Summary() string {
+	var b strings.Builder
+	if r.Inventory > r.Cases {
+		fmt.Fprintf(&b, "Selected %d of %d inventory URLs\n", r.Cases, r.Inventory)
+	}
+	fmt.Fprintf(&b, "SEO RELEASE GUARD  ·  %s  ·  %s\n%s\n%d/%d responses  |  %d blockers  |  %d unknown  |  %d fixed  |  %d warnings\n", r.Profile, r.Verdict, r.Reason, r.Received, r.Cases, r.Blockers, r.Unknown, r.Fixed, r.Warnings)
+	n := 0
+	for _, row := range r.Rows {
+		if row.Decision == "block" || row.Decision == "unknown" {
+			fmt.Fprintf(&b, "\n%s  %s  %s\n  expected  %s\n  observed  %s\n", strings.ToUpper(row.Decision), row.Rule, row.URL, row.Expected, row.Actual)
+			n++
+			if n == 10 {
+				break
+			}
+		}
+	}
+	return b.String()
+}

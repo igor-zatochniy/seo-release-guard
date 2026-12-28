@@ -1,0 +1,28 @@
+version: 1
+profile: storefront-acceptance
+public_origin: https://shop.example
+build_header: X-Release-ID
+inventory: catalog.csv
+required_cases: 20
+required_groups: {parent: 4, variant: 8, gift: 2, category: 2, collection: 2, redirect: 1, gone: 1}
+sitemaps: [/sitemap.xml]
+rules:
+  - {id: HTTP-01, check: http}
+  - id: SKU-CAN-01
+    check: canonical
+    roles: [variant]
+    query_has: [sku]
+    min_matches: 8
+    expect: parent
+  - {id: SELF-01, check: canonical, roles: [parent, gift, category, collection], expect: self}
+  - {id: CRAWL-01, check: robots, roles: [parent, variant, gift, category, collection], expect: allow}
+  - {id: INDEX-01, check: indexing, roles: [parent, variant, gift, collection], expect: open}
+  - {id: CAT-01, check: indexing, roles: [category], expect: open, mode: no_regression}
+  - {id: XML-01, check: sitemap, expect: clean, roles: [parent], path_prefix: /uk/tea/sencha/}
+  - {id: XML-02, check: sitemap, expect: present, roles: [parent, gift, category, collection]}
+  - {id: XML-03, check: sitemap, expect: absent, roles: [variant, redirect, gone]}
+  - {id: NAV-01, check: links, roles: [parent, gift, category, collection, variant], expect: no_sku}
+  - {id: LANG-01, check: hreflang, roles: [parent, gift, category, collection], expect: cluster}
+  - {id: SCHEMA-01, check: product, roles: [parent, gift], expect: main}
+  - {id: PAGE-01, check: marker, roles: [parent, gift, category, collection, variant], expect: present}
+  - {id: UI-01, check: variant_ui, roles: [variant], expect: selected, mode: observe, severity: warning}

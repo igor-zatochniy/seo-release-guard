@@ -1,0 +1,61 @@
+# Protecting a storefront release
+
+The verification workflow in this project tests the checker against synthetic pages. The separate storefront workflow is designed for a shop pipeline. It needs the shop's actual deployment IDs, origins and reviewed policy.
+
+## Installation
+
+1. Place a reviewed copy of this repository under `tools/seo-guard` in the store repository without its Git metadata. Copy `.github/workflows/storefront.yml` to the store's own `.github/workflows`. Put the reviewed catalog and policy under `seo/`.
+2. Set the same trusted header name in the policy and at the deployment layer. Each checked response must carry the expected build ID. Use unique immutable previews or serialize preview deployment and testing together. Store only trusted public origins in deployment metadata.
+3. Call the workflow after the preview is ready. The fragment assumes existing `preview` and `deploy` jobs. Supply an immutable trusted Git SHA via `vars.GUARD_POLICY_SHA`. Keep the checker, policy, exceptions and release workflow subject to owner review.
+4. Require the reported `seo-release-guard` decision on the protected branch. Register the actual job name displayed by GitHub for the caller. Add the `merge_group` trigger when using merge queues. Do not skip the required workflow by path.
+5. Repeat the check for the final release artifact. The deployment controller must promote only its approved immutable ID. Confirm both the successful job and the exact ID, including on manual promotion paths.
+
+```yaml
+# Fragment inside jobs, with an existing preview producer
+seo:
+  needs: preview
+  permissions:
+    contents: read
+    pull-requests: write
+  uses: ./.github/workflows/storefront.yml
+  with:
+    trusted-ref: ${{ vars.GUARD_POLICY_SHA }}
+    production: ${{ vars.STOREFRONT_ORIGIN }}
+    candidate: ${{ needs.preview.outputs.origin }}
+    baseline-build: ${{ needs.preview.outputs.live_id }}
+    build: ${{ needs.preview.outputs.artifact_id }}
+    browser: true
+
+deploy:
+  needs: [preview, seo]
+  if: >-
+    github.event_name == 'push' &&
+    github.ref == 'refs/heads/main' &&
+    needs.seo.result == 'success' &&
+    needs.seo.outputs.approved-build != '' &&
+    needs.seo.outputs.approved-build == needs.preview.outputs.artifact_id
+  environment: production
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Promote the immutable ID with the shop's existing deployment tool
+      env:
+        ARTIFACT: ${{ needs.seo.outputs.approved-build }}
+      run: ./ops/promote "$ARTIFACT"
+```
+
+`./ops/promote` represents the shop's own deployment command. This repository does not carry store credentials or publish a live site. The composite action can also be used directly via `igor-zatochniy/seo-release-guard@<reviewed-full-commit>` from a trusted workflow. Supply the same inputs except `trusted-ref` and check out the policy beforehand. The action expects a Linux runner with Bash and Node 22 or later.
+
+## Review and trust boundaries
+
+- The release decision uses `always()` to inspect dependency outcomes. It rejects failed, skipped and cancelled scans, absent results, incomplete coverage, unverified IDs and code/verdict mismatches. A failed checker can still publish diagnostic artifacts.
+- The PR publisher is separate. It uses a bot-owned marker, verifies the current PR head, ignores old attempts and updates one comment. Fork PRs get the job summary and artifacts without a privileged publisher. Never execute a fork's scripts under `pull_request_target`.
+- Keep production credentials out of build and comment jobs. Use a trusted CI environment and constrain network egress. Playwright executes site JavaScript, so use disposable runners with no unrelated access. The included adapter supports an unauthenticated first-party test storefront.
+- A PR status can protect a merge. It cannot protect deployment paths outside this workflow. Protect the production environment and restrict manual bypasses accordingly.
+- Before enabling blocking, test a failed preview, one deliberately bad canonical, a corrected rerun, a stale approval and a missing snapshot. Use a non-production target first. A comment failure is separate from the approval.
+
+## Verification workflow
+
+`ci.yml` runs on push, PR, merge queue and manual dispatch. It checks formatting, module integrity, vet, race tests, the publisher and decision logic, then launches Chromium and verifies the generated report. Synthetic artifacts are kept for seven days.
