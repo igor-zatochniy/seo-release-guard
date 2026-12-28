@@ -1,0 +1,143 @@
+name: Storefront release drill
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-drill-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Compare two storefronts
+    if: github.event.pull_request.number == 1 && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      code: ${{ steps.guard.outputs.code }}
+      summary: ${{ steps.guard.outputs.summary }}
+      digest: ${{ steps.sites.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Start two HTTP origins on this runner
+        id: sites
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          go build -mod=readonly -o "$RUNNER_TEMP/store" ./examples/release-drill
+          urls="$RUNNER_TEMP/origins"
+          "$RUNNER_TEMP/store" -base "$BASE" -head "$HEAD" > "$urls" &
+          pid=$!
+          for i in {1..100}; do
+            if grep -qs '^candidate=' "$urls"; then break; fi
+            kill -0 "$pid"
+            sleep 0.1
+          done
+          grep -q '^candidate=' "$urls"
+          cat "$urls" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum examples/release-drill/sencha-100.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Run the composite action with Chromium
+        id: guard
+        uses: ./
+        with:
+          config: examples/storefront/guard.yaml
+          production: ${{ steps.sites.outputs.production }}
+          candidate: ${{ steps.sites.outputs.candidate }}
+          baseline-build: ${{ github.event.pull_request.base.sha }}
+          build: ${{ github.event.pull_request.head.sha }}
+          browser: 'true'
+          local: 'true'
+          rps: '40'
+
+  decision:
+    name: seo-release-guard
+    needs: scan
+    if: always() && needs.scan.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      approved: ${{ steps.check.outputs.approved }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Require verified evidence for this exact commit
+        id: check
+        env:
+          SCAN_RESULT: ${{ needs.scan.result }}
+          EXIT_CODE: ${{ needs.scan.outputs.code }}
+          EXPECTED_BUILD: ${{ github.event.pull_request.head.sha }}
+          GUARD_SUMMARY: ${{ needs.scan.outputs.summary }}
+        run: |
+          node integration/gate.cjs
+          echo "approved=$EXPECTED_BUILD" >> "$GITHUB_OUTPUT"
+
+  comment:
+    name: Update PR comment
+    needs: [scan, decision]
+    if: always() && needs.scan.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # The only write-enabled job runs the existing publisher from main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Publish or refresh the bot's verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GUARD_SUMMARY: ${{ needs.scan.outputs.summary }}
+          DECISION: ${{ needs.decision.result }}
+        run: node integration/comment.cjs
+
+  release:
+    name: Publish and smoke-test sandbox
+    needs: [scan, decision]
+    if: success() && needs.decision.outputs.approved == github.event.pull_request.head.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.decision.outputs.approved }}
+          persist-credentials: false
+      - name: Serve only the approved page on a fresh runner
+        env:
+          BUILD: ${{ needs.decision.outputs.approved }}
+          DIGEST: ${{ needs.scan.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BUILD"
+          mkdir -p sandbox/uk/tea/sencha
+          cp examples/release-drill/sencha-100.html sandbox/uk/tea/sencha/index.html
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory sandbox &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          curl -fsS --retry 5 --retry-connrefused 'http://127.0.0.1:8080/uk/tea/sencha/?sku=S100' -o served.html
+          echo "$DIGEST  served.html" | sha256sum -c -
+          printf 'Approved commit %s\nServed HTML SHA-256 %s\n' "$BUILD" "$DIGEST" | tee sandbox/receipt.txt
+          cat sandbox/receipt.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sandbox-release-${{ needs.decision.outputs.approved }}
+          path: sandbox
+          if-no-files-found: error
+          retention-days: 7
