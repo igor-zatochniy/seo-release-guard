@@ -1,0 +1,104 @@
+name: SEO Release Guard
+description: Compare production and preview against a trusted SEO contract
+author: Igor Zatochniy
+branding:
+  icon: shield
+  color: blue
+inputs:
+  config:
+    description: Reviewed policy path relative to the workspace
+    required: true
+  production:
+    description: Baseline origin
+    required: true
+  candidate:
+    description: Approved preview origin
+    required: true
+  baseline-build:
+    description: Deployment identifier expected on every baseline response
+    required: true
+  build:
+    description: Deployment identifier expected on every candidate response
+    required: true
+  browser:
+    description: Require verified selected SKU, price and currency using Playwright
+    default: 'false'
+  rps:
+    description: Requests per second per HTTP collector
+    default: '2'
+  deadline:
+    description: Total duration, e.g. 3m
+    default: 3m
+outputs:
+  summary:
+    description: Compact JSON decision
+    value: ${{ steps.scan.outputs.summary }}
+  code:
+    description: Exit status
+    value: ${{ steps.scan.outputs.code }}
+  report:
+    description: Directory containing report.html and result.json
+    value: ${{ steps.scan.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+    - name: Build the pinned checker
+      shell: bash
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        go build -mod=readonly -trimpath -o "$RUNNER_TEMP/seo-guard" ./cmd/seo-guard
+    - name: Prepare browser
+      if: inputs.browser == 'true'
+      shell: bash
+      run: |
+        cd "$GITHUB_ACTION_PATH/e2e"
+        npm ci --ignore-scripts
+        npx playwright install --with-deps chromium
+    - name: Evaluate and record
+      id: scan
+      shell: bash
+      env:
+        POLICY: ${{ inputs.config }}
+        PRODUCTION: ${{ inputs.production }}
+        CANDIDATE: ${{ inputs.candidate }}
+        BUILD: ${{ inputs.build }}
+        BASELINE: ${{ inputs.baseline-build }}
+        BROWSER: ${{ inputs.browser }}
+        RPS: ${{ inputs.rps }}
+        DEADLINE: ${{ inputs.deadline }}
+      run: |
+        set -euo pipefail
+        test -n "$BUILD" && test -n "$BASELINE" || exit 3
+        dir="$(mktemp -d "$RUNNER_TEMP/seo-guard.XXXXXXXX")"
+        echo "report=$dir" >> "$GITHUB_OUTPUT"
+        opts=()
+        case "$BROWSER" in
+          true) opts=(--require-ui --browser-script "$GITHUB_ACTION_PATH/e2e/variants.cjs");;
+          false) ;;
+          *) exit 3;;
+        esac
+        code=0
+        "$RUNNER_TEMP/seo-guard" check --config "$POLICY" --production "$PRODUCTION" \
+          --candidate "$CANDIDATE" --baseline-build "$BASELINE" --build "$BUILD" \
+          --out "$dir" --rps "$RPS" --deadline "$DEADLINE" "${opts[@]}" || code=$?
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+        if [[ -f "$dir/result.json" ]]; then
+          cat "$dir/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          node "$GITHUB_ACTION_PATH/integration/gate.cjs" summary "$dir/result.json"
+        fi
+        exit "$code"
+    - name: Preserve URL evidence
+      if: always() && steps.scan.outputs.report != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: seo-release-guard-${{ github.run_id }}-${{ github.run_attempt }}
+        retention-days: 7
+        if-no-files-found: error
+        path: |
+          ${{ steps.scan.outputs.report }}/report.html
+          ${{ steps.scan.outputs.report }}/result.json
+          ${{ steps.scan.outputs.report }}/summary.md

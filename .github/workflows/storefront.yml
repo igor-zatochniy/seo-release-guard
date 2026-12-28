@@ -1,0 +1,100 @@
+# Reusable storefront workflow. Install this file in the store repository.
+# The store repository contains a reviewed checkout of the Guard in tools/seo-guard.
+name: Storefront release protection
+on:
+  workflow_call:
+    inputs:
+      trusted-ref:
+        description: Trusted full commit of the store with the reviewed policy and checker
+        type: string
+        required: true
+      production:
+        type: string
+        required: true
+      candidate:
+        type: string
+        required: true
+      build:
+        type: string
+        required: true
+      baseline-build:
+        type: string
+        required: true
+      config:
+        type: string
+        default: seo/guard.yaml
+      browser:
+        type: boolean
+        default: false
+    outputs:
+      approved-build:
+        description: Exact build allowed for promotion
+        value: ${{ jobs.decision.outputs.approved }}
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      summary: ${{ steps.guard.outputs.summary }}
+      code: ${{ steps.guard.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.trusted-ref }}
+          persist-credentials: false
+      - name: Verify release policy
+        id: guard
+        uses: ./tools/seo-guard
+        with:
+          config: ${{ inputs.config }}
+          production: ${{ inputs.production }}
+          candidate: ${{ inputs.candidate }}
+          build: ${{ inputs.build }}
+          baseline-build: ${{ inputs.baseline-build }}
+          browser: ${{ inputs.browser && 'true' || 'false' }}
+  decision:
+    name: seo-release-guard
+    runs-on: ubuntu-latest
+    needs: [scan]
+    if: always()
+    outputs:
+      approved: ${{ steps.check.outputs.approved }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.trusted-ref }}
+          persist-credentials: false
+      - name: Reject absent, skipped, unsuccessful or stale evidence
+        id: check
+        env:
+          SCAN_RESULT: ${{ needs.scan.result }}
+          EXIT_CODE: ${{ needs.scan.outputs.code }}
+          EXPECTED_BUILD: ${{ inputs.build }}
+          GUARD_SUMMARY: ${{ needs.scan.outputs.summary }}
+        run: |
+          node tools/seo-guard/integration/gate.cjs
+          echo "approved=$EXPECTED_BUILD" >> "$GITHUB_OUTPUT"
+  comment:
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: [scan, decision]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: seo-comment-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.trusted-ref }}
+          persist-credentials: false
+      - name: Update a single bot comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GUARD_SUMMARY: ${{ needs.scan.outputs.summary }}
+          DECISION: ${{ needs.decision.result }}
+        run: node tools/seo-guard/integration/comment.cjs

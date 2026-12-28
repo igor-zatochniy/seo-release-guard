@@ -1,0 +1,90 @@
+package guard
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+//go:embed report.html
+var htmlSource string
+var reportTemplate = template.Must(template.New("report").Parse(htmlSource))
+
+func atomicWrite(path string, b []byte) error {
+	f, e := os.CreateTemp(filepath.Dir(path), ".guard-*")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(f.Name())
+	_, e = f.Write(b)
+	closeErr := f.Close()
+	if e != nil {
+		return e
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path)
+}
+func SaveJSON(file string, v any) error {
+	b, e := json.MarshalIndent(v, "", "  ")
+	if e != nil {
+		return e
+	}
+	return atomicWrite(file, append(b, '\n'))
+}
+func ReadJSON(file string, dst any) error {
+	b, e := readFile(file, 256<<20)
+	if e != nil {
+		return e
+	}
+	return json.Unmarshal(b, dst)
+}
+func (r Result) comment() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "<!-- seo-release-guard:%s -->\n## SEO Release Guard · %s\n\n**%s** · %d/%d candidate responses · %d blockers · %d unverified · %d fixed · %d warnings\n", r.Profile, r.Verdict, r.Profile, r.Received, r.Cases, r.Blockers, r.Unknown, r.Fixed, r.Warnings)
+	if r.Build != "" {
+		fmt.Fprintf(&b, "\nBuild `%s`\n", r.Build)
+	}
+	n := 0
+	for _, row := range r.Rows {
+		if row.Decision != "block" && row.Decision != "unknown" {
+			continue
+		}
+		fmt.Fprintf(&b, "\n- `%s` · `%s` · %s", row.Rule, row.Case, row.Decision)
+		n++
+		if n == 8 {
+			break
+		}
+	}
+	return b.String() + "\n\nSee the workflow artifact for the full URL report.\n"
+}
+
+func (r Result) Write(dir string) error {
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		return e
+	}
+	var b bytes.Buffer
+	rows := append([]Row{}, r.Rows...)
+	rank := map[string]int{"block": 0, "unknown": 1, "warning": 2, "waived": 3, "pass": 4, "skip": 5}
+	sort.SliceStable(rows, func(i, j int) bool { return rank[rows[i].Decision] < rank[rows[j].Decision] })
+	report := r
+	report.Rows = rows
+	if e := reportTemplate.Execute(&b, report); e != nil {
+		return e
+	}
+	if e := atomicWrite(filepath.Join(dir, "report.html"), b.Bytes()); e != nil {
+		return e
+	}
+	if e := atomicWrite(filepath.Join(dir, "summary.md"), []byte(r.comment())); e != nil {
+		return e
+	}
+	// The result is written last so publishing failures never produce a new pass.
+	return SaveJSON(filepath.Join(dir, "result.json"), r)
+}
