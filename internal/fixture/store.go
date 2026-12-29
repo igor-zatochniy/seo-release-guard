@@ -32,10 +32,10 @@ func Store(p *guard.Plan, scenario, id string) http.Handler {
 		case "/sitemap.xml":
 			w.Header().Set("Content-Type", "application/xml")
 			if scenario == "bad-map" {
-				fmt.Fprint(w, "<urlset><url>")
+				fmt.Fprint(w, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url>`)
 				return
 			}
-			fmt.Fprintf(w, "<sitemapindex><sitemap><loc>%s/catalog.xml</loc></sitemap>", host)
+			fmt.Fprintf(w, `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>%s/catalog.xml</loc></sitemap>`, host)
 			if scenario == "incomplete" || scenario == "listed-partial" {
 				fmt.Fprintf(w, "<sitemap><loc>%s/partial.xml</loc></sitemap>", host)
 			}
@@ -46,7 +46,7 @@ func Store(p *guard.Plan, scenario, id string) http.Handler {
 			return
 		case "/catalog.xml":
 			w.Header().Set("Content-Type", "application/xml")
-			fmt.Fprint(w, "<urlset>")
+			fmt.Fprint(w, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`)
 			for _, c := range p.Cases {
 				if c.Status == 200 && (c.Parent == "" || scenario == "listed" || scenario == "listed-partial") {
 					fmt.Fprintf(w, "<url><loc>%s%s</loc></url>", host, html.EscapeString(c.Path))

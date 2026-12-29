@@ -8,7 +8,7 @@ import (
 
 type productScan struct {
 	nodes, roots     []map[string]any
-	page             *url.URL
+	page, base       *url.URL
 	size, visits     int
 	limited, invalid bool
 }
@@ -74,11 +74,17 @@ func (s productScan) id(v any) string {
 	if node, ok := v.(map[string]any); ok {
 		v = node["@id"]
 	}
-	raw, _ := v.(string)
-	if raw == "" || s.page == nil {
+	// A present empty @id denotes the base IRI. A missing field or a
+	// non-string value must never assign that IRI to an anonymous node.
+	raw, present := v.(string)
+	base := s.base
+	if base == nil {
+		base = s.page
+	}
+	if !present || base == nil {
 		return raw
 	}
-	if u, err := s.page.Parse(wireURL(raw)); err == nil {
+	if u, err := base.Parse(wireURL(raw)); err == nil {
 		return u.String()
 	}
 	return raw
@@ -112,64 +118,73 @@ func (g productGraph) pageMatches(v any) bool {
 	return id == g.page.String() || strings.HasPrefix(id, g.page.String()+"#")
 }
 
-func (g productGraph) match(n map[string]any, c Case) string {
+func productKey(field string, value any) string {
+	data, _ := json.Marshal([2]any{field, value})
+	return digest(data)
+}
+
+// Return a short diagnostic plus the identity of the observed violation.
+// Only the selected entity contributes, never names, prices or suggestions.
+func (g productGraph) match(n map[string]any, c Case) (string, string) {
 	if n == nil {
-		return "unknown"
+		return "unknown", ""
 	}
 	if typed(n, "ProductGroup") {
 		if n["productGroupID"] == nil {
-			return "unknown"
+			return "unknown", ""
 		}
 		if n["productGroupID"] != c.Product {
-			return "different product"
+			return "different product", productKey("productGroupID", n["productGroupID"])[:24]
 		}
-		found, incomplete := false, false
+		var variants []string
+		incomplete := false
 		for _, v := range values(n["hasVariant"]) {
 			child := g.resolve(v)
 			if !typed(child, "Product") || c.SKU != "" && child["sku"] == nil {
 				incomplete = true
 				continue
 			}
-			found = true
 			if c.SKU == "" || child["sku"] == c.SKU {
-				return "main"
+				return "main", ""
 			}
+			variants = append(variants, productKey("sku", child["sku"]))
 		}
-		if !found || incomplete {
-			return "unknown"
+		if len(variants) == 0 || incomplete {
+			return "unknown", ""
 		}
-		return "different product"
+		return "different product", evidenceSet(variants)
 	}
 	if !typed(n, "Product") {
-		return "missing Product"
+		return "missing Product", ""
 	}
-	id, want := n["productID"], c.Product
+	field, want := "productID", c.Product
 	if c.SKU != "" {
-		id, want = n["sku"], c.SKU
-	} else if id == nil {
-		id = n["sku"]
+		field, want = "sku", c.SKU
+	} else if n[field] == nil {
+		field = "sku"
 	}
+	id := n[field]
 	if id == nil {
-		return "unknown"
+		return "unknown", ""
 	}
 	if id == want {
-		return "main"
+		return "main", ""
 	}
-	return "different product"
+	return "different product", productKey(field, id)[:24]
 }
 
-func (s productScan) result(c Case) string {
+func (s productScan) result(c Case) (string, string) {
 	if s.limited {
-		return "unknown"
+		return "unknown", ""
 	}
 	if s.invalid {
-		return "invalid JSON-LD"
+		return "invalid JSON-LD", ""
 	}
 	g := productGraph{productScan: s, byID: map[string]map[string]any{}}
 	for _, n := range s.nodes {
 		if id := g.id(n); id != "" && len(n) > 1 {
 			if g.byID[id] != nil {
-				return "unknown"
+				return "unknown", ""
 			}
 			g.byID[id] = n
 		}
@@ -220,13 +235,13 @@ func (s productScan) result(c Case) string {
 		explicit = fallback
 	}
 	if len(explicit) == 0 {
-		return "missing Product"
+		return "missing Product", ""
 	}
 	// A forward and an inverse link to the same node describe one entity.
 	first := explicit[0]
 	for _, other := range explicit[1:] {
 		if g.id(first) == "" || g.id(first) != g.id(other) {
-			return "unknown"
+			return "unknown", ""
 		}
 	}
 	return g.match(first, c)

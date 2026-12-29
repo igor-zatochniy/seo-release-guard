@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -117,7 +118,10 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 		return observed((f.Index == "open") == (r.Expect == "open"), f.Index)
 	case "links":
 		if f.Links > 0 {
-			return observed(false, fmt.Sprintf("%d SKU links · %s", f.Links, f.FirstSKU))
+			if f.SKUHash == "" {
+				return unknown("incomplete SKU link evidence")
+			}
+			return observed(false, fmt.Sprintf("%d SKU links · %s [evidence %s]", f.Links, f.FirstSKU, f.SKUHash))
 		}
 		return observed(true, "no SKU links")
 	case "marker":
@@ -129,6 +133,12 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 		if f.Product == "unknown" || f.Product == "" {
 			return unknown("incomplete or ambiguous JSON-LD")
 		}
+		if f.Product == "different product" {
+			if f.ProductHash == "" {
+				return unknown("missing product identity")
+			}
+			return observed(false, f.Product+" [evidence "+f.ProductHash+"]")
+		}
 		return observed(f.Product == "main", f.Product)
 	case "variant_ui":
 		if f.UI == "" {
@@ -139,10 +149,23 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 		if f.LangProblem == "limit" {
 			return unknown("too many alternates")
 		}
-		if f.LangProblem != "" {
-			return observed(false, f.LangProblem)
-		}
 		expected := p.Groups[c.Group]
+		// A description names the first broken edge. Bind it to the actual
+		// outgoing links and their returns so a changed failure cannot be
+		// mistaken for an unchanged one, including under a waiver.
+		failure := func(description string) observation {
+			returns := make(map[string]string)
+			for lang, id := range f.Alternates {
+				if p.ByPath[expected[lang]].ID == id {
+					returns[lang] = s.Pages[id].Alternates[c.Locale]
+				}
+			}
+			data, _ := json.Marshal([2]map[string]string{f.Alternates, returns})
+			return observed(false, description+" [evidence "+digest(data)[:24]+"]")
+		}
+		if f.LangProblem != "" {
+			return failure(f.LangProblem)
+		}
 		langs := make([]string, 0, len(expected))
 		for lang := range expected {
 			langs = append(langs, lang)
@@ -152,20 +175,23 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 		for _, lang := range langs {
 			other := p.ByPath[expected[lang]]
 			if f.Alternates[lang] != other.ID {
-				return observed(false, "incorrect/missing "+lang+" → "+p.target(other.ID))
+				return failure("incorrect/missing " + lang + " → " + p.target(other.ID))
 			}
 			alt := s.Pages[other.ID]
 			if alt.Problem != "" || !alt.HTML || alt.Status != 200 || alt.LangProblem == "limit" || other.Marker != "" && !alt.Marker {
 				missing = true
 				continue
 			}
+			if strings.HasPrefix(alt.Alternates[c.Locale], conflictingAlternate) {
+				return failure("conflicting " + c.Locale + " returns from " + p.target(other.ID))
+			}
 			if alt.Alternates[c.Locale] != c.ID {
-				return observed(false, "no return from "+p.target(other.ID))
+				return failure("no return from " + p.target(other.ID))
 			}
 		}
 		for lang, id := range f.Alternates {
 			if lang != "x-default" && expected[lang] == "" || p.ByID[id].ID == "" {
-				return observed(false, "unexpected or unlisted alternate")
+				return failure("unexpected or unlisted alternate")
 			}
 		}
 		if missing {
@@ -245,7 +271,12 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 				row.Decision = "unknown"
 			case "fail":
 				same := before.actual == after.actual
-				if r.Check == "canonical" {
+				switch r.Check {
+				case "links":
+					same = base.Pages[id].SKUHash == candidate.Pages[id].SKUHash
+				case "product":
+					same = base.Pages[id].Product == candidate.Pages[id].Product && base.Pages[id].ProductHash == candidate.Pages[id].ProductHash
+				case "canonical":
 					a, b := base.Pages[id], candidate.Pages[id]
 					same = slices.Equal(a.Canonical, b.Canonical) && slices.Equal(a.Header, b.Header)
 				}

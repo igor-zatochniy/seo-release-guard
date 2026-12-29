@@ -29,8 +29,30 @@ type Facts struct {
 	LangProblem                          string
 	Links                                int
 	FirstSKU                             string
+	SKUHash                              string `json:",omitempty"`
 	Marker                               bool
 	Product                              string
+	ProductHash                          string `json:",omitempty"`
+}
+
+// Each input is a fixed-width digest. Sorting preserves multiplicity while
+// keeping DOM order and arbitrary, potentially private values out of reports.
+func evidenceSet(keys []string) string {
+	if len(keys) == 0 {
+		return ""
+	}
+	slices.Sort(keys)
+	return digest([]byte(strings.Join(keys, "")))[:24]
+}
+
+const conflictingAlternate = "[conflicting targets "
+
+func withoutBOM(r io.Reader) *bufio.Reader {
+	decoded := bufio.NewReader(r)
+	if prefix, _ := decoded.Peek(3); bytes.Equal(prefix, []byte{0xef, 0xbb, 0xbf}) {
+		_, _ = decoded.Discard(3)
+	}
+	return decoded
 }
 
 func safePath(path string) string {
@@ -136,11 +158,7 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 	}
 	// Keep BOM-based charset detection, then strip only the leading marker
 	// from the decoded stream. A later U+FEFF is ordinary document text.
-	decoded := bufio.NewReader(reader)
-	if prefix, _ := decoded.Peek(3); bytes.Equal(prefix, []byte{0xef, 0xbb, 0xbf}) {
-		_, _ = decoded.Discard(3)
-	}
-	z := html.NewTokenizer(decoded)
+	z := html.NewTokenizer(withoutBOM(reader))
 	z.SetMaxBuf(1 << 20)
 	base, _ := url.Parse(p.Policy.PublicOrigin + c.Path)
 	hasBase, head, inert, script := false, true, 0, false
@@ -160,7 +178,9 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 		f.Index = ""
 	}
 	f.Alternates = map[string]string{}
+	var conflicts map[string][]string
 	products := productScan{page: base}
+	var skuKeys []string
 	for {
 		tt := z.Next()
 		if tt == html.ErrorToken {
@@ -245,18 +265,28 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 			if hasToken(a["rel"], "alternate") && a["hreflang"] != "" {
 				lang := strings.ToLower(a["hreflang"])
 				if !international.ValidLanguage(lang) {
-					f.LangProblem = "invalid language"
+					if f.LangProblem == "" {
+						f.LangProblem = "invalid language"
+					}
 					continue
 				}
 				ref := p.ref(base, a["href"], true)
-				if prev, ok := f.Alternates[lang]; ok && prev != ref {
-					f.LangProblem = "conflicting targets"
-				}
-				if len(f.Alternates) < 128 {
-					f.Alternates[lang] = ref
-				} else {
+				prev, seen := f.Alternates[lang]
+				if !seen && len(f.Alternates) >= 128 {
 					f.LangProblem = "limit"
+					continue
 				}
+				if seen && prev != ref {
+					if conflicts == nil {
+						conflicts = make(map[string][]string)
+					}
+					conflicts[lang] = append(conflicts[lang], ref)
+					if f.LangProblem != "limit" {
+						f.LangProblem = "conflicting targets"
+					}
+					continue
+				}
+				f.Alternates[lang] = ref
 			}
 		case "meta":
 			if (strings.EqualFold(a["name"], "robots") || strings.EqualFold(a["name"], "googlebot")) && directives(a["content"], false) {
@@ -267,19 +297,32 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 			script = typ == "application/ld+json"
 		case "a", "area":
 			if u, ok := resolved(base, a["href"]); ok && (u.Scheme+"://"+u.Host == p.Policy.PublicOrigin || u.Scheme+"://"+u.Host == origin) && u.Query().Has("sku") {
-				f.Links++
-				if f.Links == 1 {
-					if _, yes := p.ByPath[u.RequestURI()]; yes {
-						f.FirstSKU = safePath(u.RequestURI())
-					} else {
-						f.FirstSKU = "[unlisted SKU]"
-					}
+				path := u.RequestURI()
+				skuKeys = append(skuKeys, digest([]byte(path)))
+				// Pick a stable public example, independent of anchor order.
+				example := "[unlisted SKU]"
+				if _, listed := p.ByPath[path]; listed {
+					example = safePath(path)
+				}
+				if f.FirstSKU == "" || example < f.FirstSKU {
+					f.FirstSKU = example
 				}
 			}
 		}
 	}
 	f.HTML = true
-	f.Product = products.result(c)
+	for lang, targets := range conflicts {
+		targets = append(targets, f.Alternates[lang])
+		slices.Sort(targets)
+		// Only IDs and redacted references can reach this set.
+		data, _ := json.Marshal(slices.Compact(targets))
+		f.Alternates[lang] = conflictingAlternate + digest(data)[:24] + "]"
+	}
+	f.Links, f.SKUHash = len(skuKeys), evidenceSet(skuKeys)
+	// Relative references use the document base. Page identity still
+	// belongs to the original public URL even when a base tag is present.
+	products.base = base
+	f.Product, f.ProductHash = products.result(c)
 }
 
 func (p *Plan) canon(f Facts, c Case) (state, actual string) {

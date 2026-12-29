@@ -197,18 +197,40 @@ redirect,redirect,/old/,301,,q,uk,,,,,,
 
 func TestSitemapLocationContent(t *testing.T) {
 	const item = "https://shop.example/%D1%87%D0%B0%D0%B9/"
-	const good = "<urlset><url><loc><![CDATA[" + item + "]]></loc></url></urlset>"
+	const start = `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`
+	const index = `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`
+	const good = start + "<url><loc><![CDATA[" + item + "]]></loc></url></urlset>"
 	for _, tc := range []struct {
 		name, xml string
 		valid     bool
 		requests  int64
 	}{
 		{"CDATA", good, true, 3},
-		{"raw Unicode", "<urlset><url><loc>https://shop.example/чай/</loc></url></urlset>", true, 3},
-		{"child element", "<urlset><url><loc>" + item + "<invalid/></loc></url></urlset>", false, 3},
-		{"nested namespace", "<urlset><url><loc>" + item + `<x:loc xmlns:x="urn:test"/></loc></url></urlset>`, false, 3},
-		{"index child", "<sitemapindex><sitemap><loc>https://shop.example/child.xml<invalid/></loc></sitemap></sitemapindex>", false, 3},
-		{"index text", "<sitemapindex><sitemap><loc>https://shop.example/child.xml</loc></sitemap></sitemapindex>", true, 4},
+		{"leading BOM", "\uFEFF" + good, true, 3},
+		{"uppercase host", strings.Replace(good, "shop.example", "SHOP.EXAMPLE", 1), true, 3},
+		{"default port", strings.Replace(good, "shop.example", "shop.example:443", 1), true, 3},
+		{"different port", strings.Replace(good, "shop.example", "shop.example:8443", 1), false, 3},
+		{"foreign host", strings.Replace(good, "shop.example", "elsewhere.example", 1), false, 3},
+		{"empty fragment", strings.Replace(good, item, item+"#", 1), false, 3},
+		{"no namespace", "<urlset><url><loc>" + item + "</loc></url></urlset>", false, 3},
+		{"foreign root", strings.Replace(good, sitemapNS, "urn:unrelated", 1), false, 3},
+		{"foreign entry", start + `<e:url xmlns:e="urn:other"><loc>` + item + "</loc></e:url></urlset>", false, 3},
+		{"namespaced prefix", `<s:urlset xmlns:s="http://www.sitemaps.org/schemas/sitemap/0.9"><s:url><s:loc>` + item + "</s:loc></s:url></s:urlset>", true, 3},
+		{"container text", strings.Replace(good, "<url>", "text<url>", 1), false, 3},
+		{"trailing entry text", strings.Replace(good, "</url>", "text</url>", 1), false, 3},
+		{"duplicate location", strings.Replace(good, "</url>", "<loc>"+item+"</loc></url>", 1), false, 3},
+		{"unknown field", strings.Replace(good, "</url>", "<other/></url>", 1), false, 3},
+		{"nested entry", strings.Replace(good, "</url>", "<url><loc>"+item+"</loc></url></url>", 1), false, 3},
+		{"valid metadata", strings.Replace(good, "</url>", "<lastmod>2026-01-02</lastmod><priority>0.5</priority></url>", 1), true, 3},
+		{"nested metadata", strings.Replace(good, "</url>", "<lastmod><loc/></lastmod></url>", 1), false, 3},
+		{"raw Unicode", start + "<url><loc>https://shop.example/чай/</loc></url></urlset>", true, 3},
+		{"child element", start + "<url><loc>" + item + "<invalid/></loc></url></urlset>", false, 3},
+		{"nested namespace", start + "<url><loc>" + item + `<x:loc xmlns:x="urn:test"/></loc></url></urlset>`, false, 3},
+		{"index child", index + "<sitemap><loc>https://shop.example/child.xml<invalid/></loc></sitemap></sitemapindex>", false, 3},
+		{"index text", index + "<sitemap><loc>https://shop.example/child.xml</loc></sitemap></sitemapindex>", true, 4},
+		{"normalized child", index + "<sitemap><loc>https://SHOP.EXAMPLE:443/child.xml</loc></sitemap></sitemapindex>", true, 4},
+		{"foreign child", index + "<sitemap><loc>https://other.example/child.xml</loc></sitemap></sitemapindex>", false, 3},
+		{"duplicate child", index + "<sitemap><loc>https://shop.example/child.xml</loc><loc>https://shop.example/child.xml</loc></sitemap></sitemapindex>", false, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := singlePage(t, "/чай/", "")

@@ -2,11 +2,11 @@
 
 The verification workflow in this project tests the checker against synthetic pages. The separate storefront workflow is designed for a shop pipeline. It needs the shop's actual deployment IDs, origins and reviewed policy.
 
-## Upgrading to 1.0.1
+## Upgrading to 1.0.2
 
 Update the checker and the reusable workflow together. The decision job requires `EXPECTED_BASELINE_BUILD` from the trusted `baseline-build` input alongside `EXPECTED_BUILD`. It checks both build identities, both verification flags and the number of responses from each environment against the case count. Older summaries cannot authorize a deployment.
 
-Collect a fresh production snapshot after upgrading. Version 1.0.1 changes the plan digest to invalidate snapshots that lack the new canonical and product evidence. Review existing canonical waivers against the new report before reusing them.
+Collect a fresh production snapshot after upgrading. Version 1.0.2 changes the plan digest because earlier snapshots lack the complete SKU, product and language evidence. Review existing exceptions against the new `Actual` values before reusing them. Ensure the store's XML sitemaps and indexes declare the standard Sitemap namespace.
 
 ## Installation
 

@@ -64,7 +64,7 @@ func TestProductIdentity(t *testing.T) {
 	} {
 		s := productScan{}
 		s.collect([]byte(tc.json))
-		if got := s.result(Case{Product: "T"}); got != tc.want {
+		if got, _ := s.result(Case{Product: "T"}); got != tc.want {
 			t.Error(tc.json, got)
 		}
 	}

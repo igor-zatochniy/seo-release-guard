@@ -260,6 +260,22 @@ func readLocation(d *xml.Decoder) (string, error) {
 	}
 }
 
+const sitemapNS = "http://www.sitemaps.org/schemas/sitemap/0.9"
+
+// Keep paths and queries intact. Only the authority is normalized, using
+// the same rules as canonical and alternate links, before any child fetch.
+func sitemapURL(raw, origin string) (*url.URL, bool) {
+	if strings.ContainsAny(raw, "#\\ \t\r\n") {
+		return nil, false
+	}
+	u, err := url.Parse(wireURL(raw))
+	if err != nil || u.User != nil || u.Host == "" || !validPath(u.RequestURI()) {
+		return nil, false
+	}
+	host, err := crawler.NormalizeAuthority(u)
+	return u, err == nil && u.Scheme+"://"+host == origin
+}
+
 // Only child sitemap paths on the declared public origin may be requested.
 // A listed page is never fetched unless it was selected independently in the plan.
 func (s *scanner) maps(ctx context.Context, agent *robots.Policy) MapFacts {
@@ -306,11 +322,12 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) MapFacts {
 		}
 		lr := &io.LimitedReader{R: reader, N: min(remaining, 50<<20) + 1}
 		initial := lr.N
-		d := xml.NewDecoder(lr)
-		var stack []string
+		d := xml.NewDecoder(withoutBOM(lr))
+		depth := 0
 		root := ""
 		entries := 0
-		loc := false
+		var location *url.URL
+		var extension bool
 		for {
 			token, e := d.Token()
 			if lr.N <= 0 || ctx.Err() != nil {
@@ -330,29 +347,45 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) MapFacts {
 			}
 			switch v := token.(type) {
 			case xml.StartElement:
-				if len(stack) == 0 {
-					if root != "" || v.Name.Local != "sitemapindex" && v.Name.Local != "urlset" {
+				if depth == 0 {
+					if root != "" || v.Name.Space != sitemapNS || v.Name.Local != "sitemapindex" && v.Name.Local != "urlset" {
 						m.Issue = "invalid sitemap root"
 						m.Complete = false
 						return m
 					}
 					root = v.Name.Local
 				}
-				if len(stack) == 1 {
-					loc = false
-					if root == "urlset" && v.Name.Local != "url" || root == "sitemapindex" && v.Name.Local != "sitemap" {
+				if depth == 1 {
+					location = nil
+					if v.Name.Space != sitemapNS || root == "urlset" && v.Name.Local != "url" || root == "sitemapindex" && v.Name.Local != "sitemap" {
 						m.Issue = "invalid sitemap entry"
+						m.Complete = false
+						return m
 					}
 				}
-				if len(stack) >= 32 {
+				if depth >= 32 {
 					m.Complete = false
 					return m
 				}
-				if len(stack) == 2 && v.Name.Local == "loc" && v.Name.Space == stack[0] {
-					if loc {
-						m.Issue = "duplicate loc"
+				if depth == 2 {
+					extension = v.Name.Space != "" && v.Name.Space != sitemapNS
+					if !extension && (v.Name.Space != sitemapNS || !sitemapField(root, v.Name.Local)) {
+						m.Issue = "invalid sitemap field"
+						m.Complete = false
+						return m
 					}
-					loc = true
+				}
+				if depth == 3 && !extension {
+					m.Issue = "nested sitemap field"
+					m.Complete = false
+					return m
+				}
+				if depth == 2 && !extension && v.Name.Local == "loc" {
+					if location != nil {
+						m.Issue = "duplicate loc"
+						m.Complete = false
+						return m
+					}
 					raw, err := readLocation(d)
 					if err != nil {
 						m.Complete = false
@@ -361,18 +394,32 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) MapFacts {
 						}
 						return m
 					}
+					ref, ok := sitemapURL(raw, s.p.Policy.PublicOrigin)
+					if !ok {
+						m.Issue = "invalid or non-public loc"
+						m.Complete = false
+						return m
+					}
+					location = ref
+					continue
+				}
+				depth++
+			case xml.EndElement:
+				// Only commit membership or queue a child after the complete
+				// entry has been validated. A duplicate loc invalidates both.
+				if depth == 2 {
+					if location == nil {
+						m.Issue = "missing loc"
+						m.Complete = false
+						return m
+					}
 					entries++
 					if entries > 50000 {
 						m.Issue = "too many sitemap entries"
 						m.Complete = false
 						return m
 					}
-					ref, e := url.Parse(wireURL(raw))
-					if e != nil || ref.User != nil || ref.Fragment != "" || ref.Scheme+"://"+ref.Host != s.p.Policy.PublicOrigin || !validPath(ref.RequestURI()) {
-						m.Issue = "invalid or non-public loc"
-						continue
-					}
-					path := ref.RequestURI()
+					path := location.RequestURI()
 					if root == "sitemapindex" {
 						if len(todo) >= 64 {
 							m.Complete = false
@@ -384,29 +431,32 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) MapFacts {
 						if c, ok := s.p.ByPath[path]; ok {
 							m.Listed[c.ID] = true
 						}
-						if ref.Query().Has("sku") {
+						if location.Query().Has("sku") {
 							m.Issue = "variant SKU listed in sitemap"
 						}
 					}
-					continue
 				}
-				if len(stack) == 0 {
-					stack = append(stack, v.Name.Space)
-				} else {
-					stack = append(stack, v.Name.Local)
-				}
-			case xml.EndElement:
-				if len(stack) == 2 && !loc {
-					m.Issue = "missing loc"
-				}
-				stack = stack[:len(stack)-1]
+				depth--
 			case xml.CharData:
-				if len(stack) == 0 && len(bytes.TrimSpace(v)) > 0 {
-					m.Issue = "data outside root"
+				// Only scalar fields and extension elements can contain text.
+				if depth <= 2 && len(bytes.TrimSpace(v)) > 0 {
+					m.Issue = "unexpected sitemap text"
+					m.Complete = false
+					return m
 				}
 			}
 		}
 		remaining -= initial - lr.N
 	}
 	return m
+}
+
+func sitemapField(root, name string) bool {
+	switch name {
+	case "loc", "lastmod":
+		return true
+	case "changefreq", "priority":
+		return root == "urlset"
+	}
+	return false
 }

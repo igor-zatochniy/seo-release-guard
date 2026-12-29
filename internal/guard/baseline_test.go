@@ -90,7 +90,7 @@ func TestPartialProductionSitemapCannotApprove(t *testing.T) {
 		case "/robots.txt":
 			fmt.Fprintln(w, "User-agent: *\nAllow: /")
 		case "/one.xml":
-			fmt.Fprint(w, "<urlset><url><loc>https://shop.example/item/</loc></url></urlset>")
+			fmt.Fprint(w, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://shop.example/item/</loc></url></urlset>`)
 		case "/two.xml":
 			w.WriteHeader(503)
 		default:

@@ -51,9 +51,13 @@ Use the stable case ID for references. `redirect` is the target case ID for a 30
 
 Set `sitemaps: [/sitemap.xml]` when using sitemap rules. For a global `clean` check select one stable control URL so the report contains a single result. If your catalog intentionally publishes SKU pages, use explicit membership rules instead of the global SKU prohibition.
 
-Each sitemap `loc` must contain text or CDATA. A nested XML element makes the location invalid, including in a sitemap index. The scanner stops before queuing an invalid child location.
+Declare `xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"` on the sitemap or index root, or use an equivalent namespace prefix. Each entry requires a single `loc` containing text or CDATA. The scanner validates the complete entry before recording membership or queuing a child sitemap. It rejects unexpected container text, unknown core fields and nested elements in scalar fields. Namespaced extensions such as image metadata are allowed. These structural checks do not validate every optional field against an XSD.
+
+The same origin comparison applies to HTML links and sitemap locations. Mixed-case host names and explicit default ports are accepted. Different schemes, hosts and non-default ports still require an exact match with the configured origin.
 
 For `product: main`, the checker follows `mainEntity` and `mainEntityOfPage` on the current page and resolves local `@id` references across scripts. Without an explicit relationship, provide a single unambiguous top-level or `@graph` product or product group. Recommendations and list items alone cannot satisfy the rule. For a group, declare `productGroupID` and link the variants through `hasVariant`. Variant cases require their exact SKU.
+
+An explicit empty `@id` resolves against the document base, including a valid HTML `base` element. An omitted `@id` leaves the node anonymous. Assign distinct identifiers to the page and product when defining both entities.
 
 ## Decisions
 
@@ -68,6 +72,10 @@ All critical checks need usable evidence from both environments. An inaccessible
 Aggregate a batch of confirmed failures by adding `threshold: {count: 5, percent: 2, operator: and}` to a rule. Percent is a whole number from 1 to 100. Use `or` to trigger on either boundary. The denominator is the original matched count. Mandatory unknowns still withhold approval.
 
 Canonical comparisons include every observed HTML and HTTP target in order. A changed second target or a changed external path counts as a regression. Reports use opaque identifiers for unlisted targets and include an evidence suffix when a short description omits details. Copy the entire `Actual` value from the reviewed result when issuing a waiver.
+
+- `links` compares every internal SKU destination, including repeated links. Reordering the links preserves their identity. Reports show one stable example and a digest of the set with its counts.
+- `product` compares the mismatched main product ID, SKU, group ID or variant SKUs. Unrelated name and price changes do not create a new identity failure.
+- `hreflang` checks each expected return link even when the other page is outside the rule selector. Conflicting targets for the same return language fail in either order. Repeating an identical target is allowed. Changed targets are part of the recorded evidence.
 
 A waiver matches a single rule, case and exact observed string. It cannot turn unknown evidence or a mismatched build into a pass. The end date is inclusive in UTC. Review the ticket, owner, reason and actual evidence in the policy before approval.
 

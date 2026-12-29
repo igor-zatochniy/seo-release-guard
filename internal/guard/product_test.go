@@ -37,11 +37,13 @@ func TestMainProductRelationships(t *testing.T) {
 		{"wrong variant", `{"@type":"ProductGroup","productGroupID":"p1","hasVariant":{"@type":"Product","sku":"B"}}`, "A", "different product"},
 		{"duplicate node ID", `[{"@id":"#a","@type":"Product","productID":"p1"},
 			{"@id":"#a","@type":"Product","productID":"p2"}]`, "", "unknown"},
+		{"empty ID aliases a full ID", `[{"@id":"","@type":"WebPage"},
+			{"@id":"https://shop.example/item/","@type":"Product","productID":"p1"}]`, "", "unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := productScan{page: page}
 			s.collect([]byte(tc.raw))
-			if got := s.result(Case{Product: "p1", SKU: tc.sku}); got != tc.want {
+			if got, _ := s.result(Case{Product: "p1", SKU: tc.sku}); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
@@ -56,7 +58,7 @@ func TestMainEntityAcrossScripts(t *testing.T) {
 		for j := range scripts {
 			s.collect([]byte(scripts[(i+j)%len(scripts)]))
 		}
-		if got := s.result(Case{Product: "p1"}); got != "main" {
+		if got, _ := s.result(Case{Product: "p1"}); got != "main" {
 			t.Fatal(got)
 		}
 	}
