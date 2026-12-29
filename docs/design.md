@@ -39,6 +39,12 @@ For PowerShell set `$env:GUARD_LOAD='1'` before the load test. It uses 20,002 lo
 
 The browser suite in `e2e/verify.cjs` checks all four exit codes, intended canonical changes, partial fixes, rollbacks, a wrong selected SKU, offline replay, individual case explanations and the report's desktop and mobile controls. The comment tests use a simulated API, including a failed permission check. A real store must supply and verify its own deployment jobs.
 
+## Offline report
+
+The Go binary embeds the report template, styles, SVG artwork, JavaScript and the Latin variable [Inter](https://fontsource.org/fonts/inter) font from `@fontsource-variable/inter` 6.0.1. The [SIL Open Font License](../internal/guard/report/Inter-OFL.txt) is also available under **Run details** in each report. Opening the report requires no server, CDN or network connection.
+
+The HTML view groups blockers and unverified checks first, then prioritizes fixes within each decision. This leaves the original JSON order and release decision intact. The table renders 50 rows at a time. CSV export includes every filtered page, while printing covers the visible page. Treat exported reports as build artifacts because they may contain URLs and observed values.
+
 ## Operations
 
 After rollout, repeat the protected checks against the public route. Check every known variant from an independent inventory with an approved request budget. Review Google crawl and canonical selection separately once recrawl evidence is available. A successful technical check cannot promise indexing or traffic outcomes.

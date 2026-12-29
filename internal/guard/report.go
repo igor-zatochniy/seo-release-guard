@@ -2,7 +2,8 @@ package guard
 
 import (
 	"bytes"
-	_ "embed"
+	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -12,9 +13,24 @@ import (
 	"strings"
 )
 
-//go:embed report.html
-var htmlSource string
-var reportTemplate = template.Must(template.New("report").Parse(htmlSource))
+//go:embed report.html report/*
+var reportFiles embed.FS
+
+var reportTemplate = loadReport()
+
+func loadReport() *template.Template {
+	font, err := reportFiles.ReadFile("report/inter.woff2")
+	if err != nil {
+		panic(err)
+	}
+	// Only the bundled font is trusted CSS. All scan values still pass
+	// through html/template's contextual escaping.
+	face := template.CSS(`@font-face{font-family:Inter;src:url(data:font/woff2;base64,` +
+		base64.StdEncoding.EncodeToString(font) + `) format("woff2");font-weight:100 900;font-display:swap}`)
+	return template.Must(template.New("report.html").Funcs(template.FuncMap{
+		"fontFace": func() template.CSS { return face },
+	}).ParseFS(reportFiles, "report.html", "report/*.css", "report/*.svg", "report/*.js", "report/*.txt"))
+}
 
 func atomicWrite(path string, b []byte) error {
 	f, e := os.CreateTemp(filepath.Dir(path), ".guard-*")
@@ -74,7 +90,12 @@ func (r Result) Write(dir string) error {
 	var b bytes.Buffer
 	rows := append([]Row{}, r.Rows...)
 	rank := map[string]int{"block": 0, "unknown": 1, "warning": 2, "waived": 3, "pass": 4, "skip": 5}
-	sort.SliceStable(rows, func(i, j int) bool { return rank[rows[i].Decision] < rank[rows[j].Decision] })
+	sort.SliceStable(rows, func(i, j int) bool {
+		if a, b := rank[rows[i].Decision], rank[rows[j].Decision]; a != b {
+			return a < b
+		}
+		return rows[i].Change == "fixed" && rows[j].Change != "fixed"
+	})
 	report := r
 	report.Rows = rows
 	if e := reportTemplate.Execute(&b, report); e != nil {

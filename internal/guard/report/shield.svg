@@ -1,0 +1,91 @@
+<svg class="art" viewBox="0 0 680 270" preserveAspectRatio="xMidYMid slice" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <radialGradient id="halo">
+    <stop stop-color="var(--light)" stop-opacity=".76"/>
+    <stop offset=".25" stop-color="var(--glow)" stop-opacity=".44"/>
+    <stop offset=".56" stop-color="var(--deep)" stop-opacity=".25"/>
+    <stop offset="1" stop-color="var(--deep)" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="thread">
+    <stop stop-color="var(--glow)" stop-opacity="0"/>
+    <stop offset=".28" stop-color="var(--glow)" stop-opacity=".32"/>
+    <stop offset=".56" stop-color="var(--light)" stop-opacity=".92"/>
+    <stop offset=".76" stop-color="var(--tint)" stop-opacity=".92"/>
+    <stop offset="1" stop-color="var(--glow)" stop-opacity=".48"/>
+  </linearGradient>
+  <pattern id="dots" patternUnits="userSpaceOnUse" width="16" height="16"><circle cx="1" cy="1" r=".8" fill="#fcfaff" opacity=".26"/></pattern>
+  <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+    <stop stop-color="var(--tint)"/><stop offset=".15" stop-color="var(--glow)"/>
+    <stop offset=".2" stop-color="var(--light)"/><stop offset=".23" stop-color="var(--deep)"/>
+    <stop offset=".45" stop-color="#200d26"/><stop offset=".68" stop-color="var(--deep)"/>
+    <stop offset=".86" stop-color="var(--light)"/><stop offset=".89" stop-color="var(--glow)"/>
+    <stop offset="1" stop-color="var(--dim)"/>
+  </linearGradient>
+  <linearGradient id="edge" x1=".1" y1=".05" x2=".78" y2="1">
+    <stop stop-color="white"/><stop offset=".18" stop-color="var(--light)"/>
+    <stop offset=".38" stop-color="var(--glow)"/><stop offset=".59" stop-color="var(--deep)"/>
+    <stop offset=".84" stop-color="var(--tint)"/><stop offset="1" stop-color="#fff"/>
+  </linearGradient>
+  <linearGradient id="glass" x1=".25" y1="0" x2=".7" y2="1">
+    <stop stop-color="var(--tint)"/><stop offset=".19" stop-color="var(--glow)"/>
+    <stop offset=".48" stop-color="var(--deep)"/><stop offset=".78" stop-color="var(--dim)"/>
+    <stop offset="1" stop-color="var(--glow)"/>
+  </linearGradient>
+  <linearGradient id="reflection" x1="0" y1=".1" x2=".95" y2=".7">
+    <stop stop-color="white" stop-opacity=".72"/><stop offset=".26" stop-color="white" stop-opacity=".24"/>
+    <stop offset=".66" stop-color="white" stop-opacity=".03"/><stop offset="1" stop-color="var(--light)" stop-opacity=".2"/>
+  </linearGradient>
+  <linearGradient id="wash" x2="1" y2=".3"><stop stop-color="#fff" stop-opacity=".5"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/><stop offset=".87" stop-color="var(--deep)" stop-opacity=".42"/><stop offset=".985" stop-color="var(--light)" stop-opacity=".55"/></linearGradient>
+  <linearGradient id="symbol" gradientUnits="userSpaceOnUse" x1="-10" y1="-55" x2="15" y2="45"><stop stop-color="#fff"/><stop offset="1" stop-color="var(--light)"/></linearGradient>
+  <path id="plate" d="M-6-95Q0-98 6-95Q42-75 78-69Q86-68 86-59V-12C86 41 45 77 6 98Q0 101-6 98C-45 77-86 41-86-12V-59Q-86-68-78-69Q-42-75-6-95Z"/>
+  <clipPath id="clip"><use href="#plate"/></clipPath>
+  <filter id="blur"><feGaussianBlur stdDeviation="6"/></filter>
+  <g id="mark" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    {{if eq .Code 0}}
+    <path class="tick" d="M-39-4-11 24 42-32" stroke-width="17"/>
+    {{else if eq .Code 1}}
+    <path class="alert" d="M0-42v45M0 30v.5" stroke-width="18"/>
+    {{else if eq .Code 2}}
+    <path class="pause" d="M-17-33v59m34-59v59" stroke-width="16"/>
+    {{else}}
+    <path class="cross" d="M-29-34 29 24M-29 24 29-34" stroke-width="17"/>
+    {{end}}
+  </g>
+  <path id="star" d="M0-5V5M-5 0H5" fill="none" stroke="currentColor"/>
+</defs>
+<rect width="680" height="270" fill="url(#dots)" opacity=".5"/>
+<ellipse cx="465" cy="134" rx="286" ry="205" fill="url(#halo)"/>
+<g transform="translate(468 133) rotate(-14)" stroke="var(--tint)" fill="none">
+  <circle r="119" opacity=".26" stroke-dasharray="1 6" stroke-width="2"/>
+  <circle r="145" opacity=".18"/>
+  <circle r="168" opacity=".14"/>
+  <circle r="199" opacity=".14" stroke-dasharray="4 7"/>
+  <circle r="255" opacity=".08"/>
+  <circle cx="145" r="3" fill="var(--tint)"/><circle cx="-168" r="2.5" fill="var(--light)"/>
+</g>
+<g id="waves" stroke="url(#thread)" fill="none" stroke-width=".85"></g>
+<g color="var(--tint)" opacity=".74"><use href="#star" x="270" y="50"/><use href="#star" x="204" y="203"/><use href="#star" x="613" y="211"/><use href="#star" x="646" y="61"/></g>
+<ellipse cx="469" cy="254" rx="130" ry="13" fill="url(#halo)" opacity=".72"/>
+<g transform="translate(458 130) matrix(.93 -.095 .06 1 0 0)">
+  <use href="#plate" stroke="var(--glow)" stroke-width="8" filter="url(#blur)" fill="var(--dim)"/>
+  <use href="#plate" x="16" y="3" stroke="var(--light)" stroke-width="1.7" fill="url(#metal)"/>
+  <use href="#plate" x="13" y="2.4" stroke="var(--deep)" stroke-width="2.5" fill="url(#metal)"/>
+  <use href="#plate" x="9" y="1.8" stroke="var(--tint)" stroke-width=".7" fill="url(#metal)"/>
+  <use href="#plate" x="4" y=".8" stroke="var(--light)" stroke-width="1" fill="url(#metal)"/>
+  <use href="#plate" fill="url(#glass)" stroke="url(#edge)" stroke-width="4.5"/>
+  <g clip-path="url(#clip)">
+    <use href="#plate" fill="url(#wash)"/>
+    <path d="M-87-69 0-99 87-69 87-46Q-19-24-90 46Z" fill="url(#reflection)" opacity=".76"/>
+    <path d="M-92 82Q-10 20 99 10V100H-92Z" fill="url(#reflection)" opacity=".23"/>
+    <path d="M-85-62Q-82 33-1 98" stroke="white" stroke-width="4" fill="none" filter="url(#blur)" opacity=".6"/>
+    <use href="#plate" transform="scale(.93)" fill="none" stroke="var(--dim)" stroke-width="1" opacity=".52"/>
+    <use href="#plate" transform="scale(.91)" stroke="url(#edge)" stroke-width="1.3" fill="none"/>
+    <use href="#plate" transform="scale(.87)" stroke="white" stroke-opacity=".22" stroke-width=".7" fill="none"/>
+  </g>
+  <use href="#mark" x="4" y="6" stroke="var(--dim)" filter="url(#blur)"/>
+  <use href="#mark" x="3" y="3" stroke="var(--deep)"/>
+  <use href="#mark" x="1.6" y="1.6" stroke="var(--tint)"/>
+  <use href="#mark" stroke="url(#symbol)"/>
+  <ellipse cx="-58" cy="-74" rx="34" ry="8" fill="url(#halo)" transform="rotate(-18 -58 -74)"/>
+  <path d="M-81-66Q-55-72-26-85" stroke="white" stroke-width="1.5" fill="none" opacity=".88"/>
+</g></svg>

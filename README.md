@@ -21,7 +21,9 @@ go build -trimpath -o seo-guard ./cmd/seo-guard
 ./seo-guard demo --scenario partial --out out/partial
 ```
 
-The second command intentionally returns **1**. Open `out/partial/report.html` locally. Expand the first result to compare the expected parent, production canonical and candidate canonical. On Windows build with `-o seo-guard.exe` and run `.\seo-guard.exe`.
+The second command intentionally returns **1**. Open `out/partial/report.html` locally. The first blocker opens automatically so you can compare the production and candidate canonicals with the expected parent. On Windows build with `-o seo-guard.exe` and run `.\seo-guard.exe`.
+
+The report works offline as a single HTML file. Choose **Blocking** or **Fixed**, press `/` to search for a SKU, or filter by rule, decision, page type and change. **Export** saves every matching check to CSV, prints the current page or copies a summary. **Run details** shows the verification status and plan hash. Use the moon icon to switch to dark mode.
 
 ```sh
 ./seo-guard demo --scenario fixed --out out/fixed

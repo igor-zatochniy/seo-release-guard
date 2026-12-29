@@ -1,68 +1,115 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>{{.Verdict}} · {{.Profile}} — SEO Release Guard</title>
-<style>
-*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;color:#172538;background:#f4f6f9}main,header>div{max-width:1290px;margin:auto;padding:0 4%}
-header{background:#112438;color:white}header>div,.flex,nav,.filters{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-header>div{padding-top:18px;padding-bottom:18px}header strong{font-size:17px;letter-spacing:-.4px}.logo{color:#66e4c6;vertical-align:middle;margin-right:9px}header small{color:#b7c7d9}h1{font-size:clamp(27px,4vw,43px);margin:0 0 5px;letter-spacing:-1.8px;line-height:1.3}
-.hero{margin:36px 0 24px}.eyebrow{font-weight:700;letter-spacing:1.6px;color:#55657a;font-size:11px;margin-bottom:8px}small,.muted{color:#54667c}code,kbd{font:13px/1.6 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
-.badge{font-weight:700;text-transform:uppercase;letter-spacing:.6px;font-size:11px;padding:5px 10px;display:inline-block;background:#eef2f7;border-radius:6px;color:#425368}
-.hero .badge{font-size:14px;padding:11px 16px;border:1px solid currentColor}.block,.BLOCKED,.ERROR{background:#ffe5e4;color:#a1202b}.pass,.PASSED,.fixed{background:#d9f7ea;color:#106345}.unknown,.INCONCLUSIVE,.warning,.waived{background:#fff0cd;color:#875005}
-.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:1px;background:#dee5ed;border:1px solid #dee5ed;border-radius:13px;overflow:hidden}.stats>div{padding:18px 20px;background:white}.stats b{font-size:30px;display:block;letter-spacing:-1px}.stats span{font-size:13px;color:#536780}
-.panel{background:#fff;border:1px solid #dde4ed;border-radius:14px;margin:26px 0;overflow:hidden}
-.filters,nav{padding:18px 20px}input,select,button{font:inherit;font-size:14px;border:1px solid #c9d4e0;background:white;color:inherit;padding:9px 12px;border-radius:7px;max-width:100%}input{flex:1;min-width:170px}
-button{cursor:pointer}button:hover,summary:hover{background:#f2f8ff}button:disabled{opacity:.4;cursor:default}
-summary,.labels{list-style:none;display:grid;grid-template-columns:110px 1.5fr 1fr 1fr 24px;gap:10px;align-items:center;padding:14px 20px;border-top:1px solid #e4eaf1;font-size:14px;overflow-wrap:anywhere}
-summary{cursor:pointer}summary:after{content:"+";font-size:20px;color:#62758c;justify-self:end}details[open] summary:after{content:"−"}summary::-webkit-details-marker{display:none}summary code{color:#32445c}
-.labels{background:#f6f8fa;color:#536279;font-size:12px;font-weight:600}summary small{display:block;margin-top:3px}.details{padding:18px 24px;border-left:4px solid #3f74ab;background:#f6f9fc;display:grid;grid-template-columns:140px auto;gap:10px}
-nav{border-top:1px solid #e4eaf1}footer{color:#52677e;font-size:13px;overflow-wrap:anywhere;padding-bottom:32px}#issue{padding:18px 20px;border-top:1px solid #e4eaf1}
-@media(max-width:750px){.stats{grid-template-columns:repeat(2,1fr)}.stats>div:last-child{grid-column:span 2}.labels{display:none}summary{grid-template-columns:1fr 1fr;gap:6px}summary:after{display:none}.details{grid-template-columns:1fr;gap:5px}.filters>*{width:100%}.hero{margin-top:22px}}
-</style></head><body>
-<header><div><strong><svg class="logo" width="26" height="28" viewBox="0 0 26 28" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M13 2 24 6v7q0 8-11 13Q2 21 2 13V6Z"/><path d="m7 13 4 4 8-9"/></svg>SEO Release Guard</strong><small>{{.Time}} · v{{.Version}}</small></div></header>
-<main>
-<div class="flex hero"><div><div class="eyebrow">RELEASE CHECK &nbsp;/&nbsp; {{.Profile}}</div>
-<h1>{{if eq .Code 0}}Required checks passed{{else if eq .Code 1}}Release blocked{{else if eq .Code 2}}Evidence incomplete{{else}}Check failed{{end}}</h1>
-<div class="muted">{{.Reason}} · {{if .Verified}}Both builds verified{{else}}Release evidence unverified{{end}}</div>
-<div class="muted">Production {{.BaselineReceived}} / {{.Cases}} responses · Production build {{if .BaselineVerified}}verified{{else}}unverified{{end}} · Candidate build {{if .CandidateVerified}}verified{{else}}unverified{{end}}</div></div><span class="badge {{.Verdict}}">{{.Verdict}}</span></div>
-<div class="stats"><div><span>Candidate responses</span><b>{{.Received}} / {{.Cases}}</b></div><div><span>Blocking checks</span><b>{{.Blockers}}</b></div><div><span>Unverified required</span><b>{{.Unknown}}</b></div><div><span>Fixed checks</span><b>{{.Fixed}}</b></div><div><span>Warnings & waivers</span><b>{{.Warnings}}</b></div></div>
-<div class="panel">
-<div class="filters"><input type="search" id="q" placeholder="Find URL, case, evidence…" aria-label="Search">
-<select id="decision" aria-label="Decision"><option value="">All decisions</option></select><select id="rules" aria-label="Rule"><option value="">All rules</option></select><select id="roles" aria-label="Role"><option value="">All page types</option></select><select id="changes" aria-label="Change"><option value="">All changes</option></select><button id="reset">Reset</button></div>
-<div class="labels"><span>Decision</span><span>URL / Case</span><span>Rule</span><span>Change</span></div>
-<div id="results"></div><noscript>Enable local JavaScript to filter the evidence, or open result.json.</noscript>
-<nav><span class="muted" id="count" aria-live="polite"></span><div class="flex"><button id="prev">Previous</button><button id="next">Next</button></div></nav></div>
-<footer>Baseline <code>{{.BaselineBuild}}</code> &nbsp; → &nbsp; Candidate <code>{{.Build}}</code> · {{.Requests}} HTTP requests · {{.Regressions}} new violations<br>Plan <code>{{.PlanHash}}</code><br>{{.Cases}} of {{.Inventory}} inventory URLs selected. Counts refer to checks unless marked as responses.</footer>
+<style>{{fontFace}}
+{{template "layout.css"}}
+</style>
+</head>
+<body class="{{.Verdict}}">
+{{template "icons.svg"}}
+<header>
+  <div class="wrap bar">
+    <div class="brand"><svg viewBox="0 0 36 40" width="32" height="36" aria-hidden="true">
+      <path fill="currentColor" d="M18 0 34 6v11q0 14-16 23Q2 31 2 17V6z"/>
+      <path fill="var(--surface)" d="m7.6 17.4 3.2-3.2 5.1 5.1L26 9.1l3.1 3.2-13.2 13.4z"/>
+      <path fill="#39d6a2" d="m13.4 28.4 3.2 3.2 10.6-10.8v-6.3z"/>
+    </svg>SEO Release Guard <span class="version">v{{.Version}}</span></div>
+    <div class="actions">
+      <time datetime="{{.Time}}"><svg aria-hidden="true" class="ic"><use href="#i-calendar"/></svg><span>{{.Time}}</span></time>
+      <button class="plain square" id="theme" aria-label="Use dark theme" title="Use dark theme"><svg aria-hidden="true" class="ic"><use href="#i-moon"/></svg><svg aria-hidden="true" class="ic"><use href="#i-sun"/></svg></button>
+      <button class="primary" id="export" aria-expanded="false" aria-controls="downloads"><svg aria-hidden="true" class="ic"><use href="#i-download"/></svg>Export <svg aria-hidden="true" class="ic"><use href="#i-down"/></svg></button>
+      <div class="popover" id="downloads" hidden>
+        <button id="csv"><svg aria-hidden="true" class="ic"><use href="#i-table"/></svg>Export filtered CSV</button>
+        <button id="print"><svg aria-hidden="true" class="ic"><use href="#i-print"/></svg>Print current page</button>
+        <button id="share"><svg aria-hidden="true" class="ic"><use href="#i-copy"/></svg>Copy summary</button>
+      </div>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section class="card overview" aria-labelledby="title">
+    <div class="hero">
+      {{template "shield.svg" .}}
+      <div class="intro">
+        <div class="profile"><i></i>Release check <span>/</span><code>{{.Profile}}</code></div>
+        <h1 id="title">{{if eq .Code 0}}Release <em>passed</em>{{else if eq .Code 1}}Release <em>blocked</em>{{else if eq .Code 2}}Evidence <em>incomplete</em>{{else}}Check <em>failed</em>{{end}}</h1>
+        <p id="reason">{{.Reason}}</p>
+        <div class="builds">
+          <div><span>Production</span><code>{{if .BaselineBuild}}{{.BaselineBuild}}{{else}}No ID{{end}}</code>
+            {{if .BaselineVerified}}<span class="confirmed" title="Production build verified" aria-label="Production build verified"><svg aria-hidden="true" class="ic"><use href="#i-check"/></svg></span>{{else}}<span class="uncertain">Unverified</span>{{end}}
+          </div>
+          <svg aria-hidden="true" class="ic"><use href="#i-arrow"/></svg>
+          <div><span>Candidate</span><code>{{if .Build}}{{.Build}}{{else}}No ID{{end}}</code>
+            {{if .CandidateVerified}}<span class="confirmed" title="Candidate build verified" aria-label="Candidate build verified"><svg aria-hidden="true" class="ic"><use href="#i-check"/></svg></span>{{else}}<span class="uncertain">Unverified</span>{{end}}
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="metric total"><div><svg aria-hidden="true" class="ic"><use href="#i-globe"/></svg>URLs checked</div><strong>{{.Received}}<small> / {{.Cases}}</small></strong></div>
+      <div class="metric red"><div><svg aria-hidden="true" class="ic"><use href="#i-stop"/></svg>Blockers</div><strong>{{.Blockers}}</strong></div>
+      <div class="metric green"><div><svg aria-hidden="true" class="ic"><use href="#i-double"/></svg>Fixed</div><strong>{{.Fixed}}</strong></div>
+      <div class="metric grey"><div><svg aria-hidden="true" class="ic"><use href="#i-question"/></svg>Unverified</div><strong>{{.Unknown}}</strong></div>
+      <div class="metric gold"><div><svg aria-hidden="true" class="ic"><use href="#i-warning"/></svg>Warnings & waivers</div><strong>{{.Warnings}}</strong></div>
+    </div>
+  </section>
+  <div class="section-head">
+    <h2>Check results <span class="number">{{len .Rows}}</span></h2>
+    <button class="plain" id="info"><svg aria-hidden="true" class="ic"><use href="#i-info"/></svg>Run details</button>
+  </div>
+  <section class="card panel" aria-label="Check results">
+    <div class="tools">
+      <div class="tabs" role="group" aria-label="Quick filters">
+        <button data-tab="all" aria-pressed="true">All checks</button>
+        <button data-tab="block" aria-pressed="false">Blocking <span>{{.Blockers}}</span></button>
+        <button data-tab="fixed" aria-pressed="false">Fixed <span>{{.Fixed}}</span></button>
+        <button data-tab="unknown" aria-pressed="false">Unverified <span>{{.Unknown}}</span></button>
+      </div>
+      <div class="controls">
+        <label class="search"><svg aria-hidden="true" class="ic"><use href="#i-search"/></svg><input type="search" id="q" aria-label="Search URLs, rules and evidence" placeholder="Search URLs, rules…"><kbd>/</kbd></label>
+        <button class="bordered" id="filter" aria-controls="filters" aria-expanded="false"><svg aria-hidden="true" class="ic"><use href="#i-sliders"/></svg>Filters<span id="filterCount" hidden></span></button>
+        <div class="popover" id="filters" hidden>
+          <div class="filter-head"><strong>Filter checks</strong><button id="reset" class="plain">Reset all</button></div>
+          <label>Decision<select id="decision"><option value="">All decisions</option></select></label>
+          <label>Rule<select id="rules"><option value="">All rules</option></select></label>
+          <label>Page type<select id="roles"><option value="">All page types</option></select></label>
+          <label>Change<select id="changes"><option value="">All changes</option></select></label>
+          <button class="primary" id="apply">Show results</button>
+        </div>
+      </div>
+    </div>
+    <div id="active" hidden></div>
+    <div class="labels row"><span>Decision</span><span>URL / Case</span><span>Rule</span><span>Change</span></div>
+    <div id="results"></div>
+    <div id="empty" hidden><svg aria-hidden="true" class="ic"><use href="#i-search"/></svg><strong>No matching checks</strong><span>Try another search or clear the filters.</span><button class="bordered" id="clear">Clear filters</button></div>
+    <noscript>Open result.json to inspect the checks, or enable JavaScript for this local report.</noscript>
+    <nav aria-label="Check pages"><span id="count" role="status"></span><div class="pages"><button class="bordered" id="prev" aria-label="Previous page"><svg aria-hidden="true" class="ic"><use href="#i-left"/></svg></button><span id="page"></span><button class="bordered" id="next" aria-label="Next page"><svg aria-hidden="true" class="ic"><use href="#i-right"/></svg></button></div></nav>
+  </section>
+  <footer><div><svg aria-hidden="true" class="ic"><use href="#i-layers"/></svg><span>{{.Cases}} of {{.Inventory}} URLs selected</span><i></i>{{.Requests}} HTTP requests<i></i>{{.Regressions}} new violations</div><span id="proof" data-verified="{{.Verified}}">{{if .Verified}}<svg aria-hidden="true" class="ic"><use href="#i-verified"/></svg>Both builds verified{{else}}<svg aria-hidden="true" class="ic"><use href="#i-info"/></svg>Diagnostic only · No verified approval{{end}}</span></footer>
 </main>
+<dialog id="run" aria-labelledby="run-title">
+  <div class="dialog-head"><h2 id="run-title">Run details</h2><button class="plain square" id="close" aria-label="Close run details"><svg aria-hidden="true" class="ic"><use href="#i-x"/></svg></button></div>
+  <dl>
+    <dt>Decision</dt><dd>{{.Verdict}}</dd>
+    <dt>Reason</dt><dd>{{.Reason}}</dd>
+    <dt>Profile</dt><dd>{{.Profile}}</dd>
+    <dt>Generated</dt><dd>{{.Time}}</dd>
+    <dt>Production</dt><dd>{{.BaselineReceived}} / {{.Cases}} responses · {{if .BaselineVerified}}Verified{{else}}Unverified{{end}}</dd>
+    <dt>Candidate</dt><dd>{{.Received}} / {{.Cases}} responses · {{if .CandidateVerified}}Verified{{else}}Unverified{{end}}</dd>
+    <dt>New violations</dt><dd>{{.Regressions}}</dd>
+    <dt>Plan hash</dt><dd><code id="hash">{{.PlanHash}}</code> <button class="plain square" id="copyhash" aria-label="Copy plan hash"><svg aria-hidden="true" class="ic"><use href="#i-copy"/></svg></button></dd>
+  </dl>
+  <details class="license"><summary>Inter font license</summary><pre>{{template "Inter-OFL.txt"}}</pre></details>
+</dialog>
+<div id="toast" role="status" hidden></div>
 <script>
-const data={{.Rows}}, get=id=>document.getElementById(id), el=(tag,txt,cl)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cl)n.className=cl;return n};
-const fields={decision:'Decision',rules:'Rule',roles:'Role',changes:'Change'};
-let offset=0;
-const hints={canonical:'Use exactly one server-rendered canonical in the head. Check HTTP Link and the target page.',robots:'Check the Googlebot rule for this exact path and query.',http:'Check the first response, redirect target and deployment routing.',indexing:'Inspect HTML robots and X-Robots-Tag separately.',sitemap:'Check all child maps, public origins and membership.',links:'Point catalog links to the canonical product.',hreflang:'Verify self and return links in the full language cluster.',product:'Match the main Product or ProductGroup to the catalog identity.',variant_ui:'Verify the selected SKU, price and currency in the browser.',marker:'Verify that this is the expected page, not a login or fallback.'};
-function render(){
- const text=get('q').value.trim().toLowerCase();
- const filtered=data.filter(row=>Object.entries(fields).every(([id,k])=>!get(id).value||row[k]===get(id).value)&&(!text||Object.values(row).join(' ').toLowerCase().includes(text)));
- get('results').replaceChildren();
- for(const row of filtered.slice(offset,offset+50)){
-  const article=el('details'),summary=el('summary'),path=el('div'),rule=el('div'),details=el('div',undefined,'details');
-  path.append(el('code',row.URL),el('small',row.Case+' · '+row.Role));rule.append(el('strong',row.Rule),el('small',row.Check));
-  const status=el('div');status.append(el('span',row.Decision,'badge '+row.Decision));
-  summary.append(status,path,rule,el('span',row.Change));
-  for(const [title,value] of [['Expected',row.Expected],['Production',row.Before],['Candidate',row.Actual],['Policy',row.Mode+' · '+row.Severity],['Review',hints[row.Check]]]){
-    details.append(el('strong',title),el('code',value||'Unavailable'));
-  }
-  if(row.Evidence)details.append(el('strong','Evidence'),el('code',row.Evidence));
-  article.append(summary,details);get('results').append(article);
- }
- if(!filtered.length)get('results').append(el('p','No matching checks.','filters'));
- get('count').textContent=(filtered.length?offset+1:0)+'–'+Math.min(filtered.length,offset+50)+' of '+filtered.length+' checks';
- get('prev').disabled=offset===0;get('next').disabled=offset+50>=filtered.length;
-}
-for(const [id,k] of Object.entries(fields)){
- for(const name of new Set(data.map(row=>row[k])))get(id).add(new Option(name,name));
- get(id).onchange=()=>{offset=0;render()};
-}
-get('q').oninput=()=>{offset=0;render()};
-get('reset').onclick=()=>{for(const id of ['q',...Object.keys(fields)])get(id).value='';offset=0;render()};
-get('prev').onclick=()=>{offset-=50;render()};get('next').onclick=()=>{offset+=50;render()};render();
-</script></body></html>
+const data = {{.Rows}} || [];
+const report = {code:{{.Code}}, verdict:{{.Verdict}}, profile:{{.Profile}}, blockers:{{.Blockers}}, unknown:{{.Unknown}}, fixed:{{.Fixed}}, warnings:{{.Warnings}}, build:{{.Build}}, baseline:{{.BaselineBuild}}, verified:{{.Verified}}, reason:{{.Reason}}};
+{{template "interactions.js"}}
+</script>
+</body>
+</html>
