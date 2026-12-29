@@ -44,7 +44,7 @@ function demo(scenario,code,ui=true){
  assert.match(run(0,'explain','--case','sencha-uk-S100','--result',path.join(ref,'result.json')),/SKU-CAN-01/);
  const browser=await chromium.launch({headless:true,executablePath:process.env.GUARD_CHROME||undefined});
  try{
-  const page=await browser.newPage({viewport:{width:1440,height:950}});
+  const page=await browser.newPage({viewport:{width:1440,height:950},reducedMotion:'no-preference'});
   page.setDefaultTimeout(7000);
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -69,6 +69,10 @@ function demo(scenario,code,ui=true){
    }),'Clipped report at '+width+'px');
   }
   await openReport('partial','Release blocked','alert');
+  assert.equal(await page.locator('.emblem').evaluate(el=>getComputedStyle(el).animationName),'seal-in');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert.equal(await page.locator('.emblem').evaluate(el=>getComputedStyle(el).animationName),'none');
+  assert.equal(await page.locator('.metric').first().evaluate(el=>getComputedStyle(el).animationName),'none');
   assert.equal(await checks.count(),50);
   assert.equal(await page.locator('#results details[open]').count(),1);
   await page.click('[data-tab=block]');
@@ -126,6 +130,7 @@ function demo(scenario,code,ui=true){
   assert.ok(await page.isHidden('#filters'));
   await page.evaluate(()=>window.scrollTo(0,0));
   await page.screenshot({path:path.join(dir,'mobile.png'),fullPage:true});
+  await page.emulateMedia({reducedMotion:'no-preference'});
   await openReport('fixed','Release passed','tick');
   assert.ok(await page.isVisible('#results details[open] .candidate.good'));
   await page.click('[data-tab=fixed]');

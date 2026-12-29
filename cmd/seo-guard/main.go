@@ -34,7 +34,7 @@ Use a subcommand with --help for flag descriptions.`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	code, e := run(ctx, os.Args[1:])
+	code, e := start(ctx, os.Args[1:], desktopOpener)
 	stop()
 	if e != nil {
 		fmt.Fprintln(os.Stderr, "seo-guard:", e)
@@ -42,6 +42,31 @@ func main() {
 	}
 	os.Exit(code)
 }
+
+// A Windows launch from Explorer has a temporary console. Give the user a
+// local example they can inspect after it closes. Never open a real scan.
+func start(ctx context.Context, args []string, detect func() func(string) error) (int, error) {
+	if len(args) != 0 {
+		return run(ctx, args)
+	}
+	open := detect()
+	if open == nil {
+		return run(ctx, args)
+	}
+	dir, err := os.MkdirTemp("", "seo-guard-demo-")
+	if err != nil {
+		return 3, err
+	}
+	code, err := run(ctx, []string{"demo", "--scenario", "partial", "--out", dir})
+	if err != nil {
+		return 3, err
+	}
+	if err := open(filepath.Join(dir, "report.html")); err != nil {
+		return 3, err
+	}
+	return code, nil
+}
+
 func run(ctx context.Context, args []string) (int, error) {
 	if len(args) == 0 || slices.Contains([]string{"-h", "--help", "help"}, args[0]) {
 		fmt.Println(usage)

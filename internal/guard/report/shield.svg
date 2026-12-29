@@ -66,6 +66,7 @@
 <g id="waves" stroke="url(#thread)" fill="none" stroke-width=".85"></g>
 <g color="var(--tint)" opacity=".74"><use href="#star" x="270" y="50"/><use href="#star" x="204" y="203"/><use href="#star" x="613" y="211"/><use href="#star" x="646" y="61"/></g>
 <ellipse cx="469" cy="254" rx="130" ry="13" fill="url(#halo)" opacity=".72"/>
+<g class="emblem">
 <g transform="translate(458 130) matrix(.93 -.095 .06 1 0 0)">
   <use href="#plate" stroke="var(--glow)" stroke-width="8" filter="url(#blur)" fill="var(--dim)"/>
   <use href="#plate" x="16" y="3" stroke="var(--light)" stroke-width="1.7" fill="url(#metal)"/>
@@ -88,4 +89,4 @@
   <use href="#mark" stroke="url(#symbol)"/>
   <ellipse cx="-58" cy="-74" rx="34" ry="8" fill="url(#halo)" transform="rotate(-18 -58 -74)"/>
   <path d="M-81-66Q-55-72-26-85" stroke="white" stroke-width="1.5" fill="none" opacity=".88"/>
-</g></svg>
+</g></g></svg>

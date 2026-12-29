@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -11,6 +13,40 @@ import (
 	"github.com/igor-zatochniy/seo-release-guard/internal/guard"
 	"go.yaml.in/yaml/v3"
 )
+
+func TestDesktopDemo(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	t.Setenv("TMP", root)
+	t.Setenv("TEMP", root)
+	t.Setenv("TMPDIR", root)
+	if code, err := start(ctx, []string{"version"}, nil); err != nil || code != 0 {
+		t.Fatal("explicit CLI arguments must bypass desktop detection")
+	}
+	if code, err := start(ctx, nil, func() func(string) error { return nil }); err != nil || code != 0 {
+		t.Fatal("missing desktop must fall back to help")
+	}
+	var opened string
+	open := func(path string) error {
+		opened = path
+		return nil
+	}
+	code, err := start(ctx, nil, func() func(string) error { return open })
+	if err != nil || code != 1 || filepath.Base(opened) != "report.html" {
+		t.Fatalf("desktop demo: %q, exit %d, %v", opened, code, err)
+	}
+	html, err := os.ReadFile(opened)
+	if err != nil || !bytes.Contains(html, []byte("demo-partial")) {
+		t.Fatalf("missing demo report: %v", err)
+	}
+	unavailable := errors.New("no HTML handler")
+	code, err = start(ctx, nil, func() func(string) error {
+		return func(string) error { return unavailable }
+	})
+	if code != 3 || !errors.Is(err, unavailable) {
+		t.Fatalf("lost desktop error: %d, %v", code, err)
+	}
+}
 
 func TestPipelineManifests(t *testing.T) {
 	for _, file := range []string{"action.yml", ".github/workflows/ci.yml", ".github/workflows/storefront.yml"} {
