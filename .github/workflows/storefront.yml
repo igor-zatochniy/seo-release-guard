@@ -72,6 +72,7 @@ jobs:
           SCAN_RESULT: ${{ needs.scan.result }}
           EXIT_CODE: ${{ needs.scan.outputs.code }}
           EXPECTED_BUILD: ${{ inputs.build }}
+          EXPECTED_BASELINE_BUILD: ${{ inputs.baseline-build }}
           GUARD_SUMMARY: ${{ needs.scan.outputs.summary }}
         run: |
           node tools/seo-guard/integration/gate.cjs

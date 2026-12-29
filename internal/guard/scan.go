@@ -32,10 +32,10 @@ type Options struct {
 func Defaults() Options { return Options{Workers: 4, RPS: 2, Retries: 1, Timeout: 10 * time.Second} }
 
 type MapFacts struct {
-	Listed         map[string]bool
-	Complete       bool
-	Issue          string
-	Files, Entries int
+	Listed                map[string]bool
+	Complete, Unavailable bool
+	Issue                 string
+	Files, Entries        int
 }
 type Snapshot struct {
 	Schema                        int
@@ -235,6 +235,31 @@ func (s *scanner) fetch(ctx context.Context, path string, size int64) response {
 	}
 }
 
+// DecodeElement into a string silently ignores nested elements. A loc must
+// contain a single text value, including escaped characters or CDATA.
+func readLocation(d *xml.Decoder) (string, error) {
+	var text strings.Builder
+	for {
+		token, err := d.Token()
+		if err != nil {
+			return "", err
+		}
+		switch v := token.(type) {
+		case xml.CharData:
+			if text.Len()+len(v) > 8192 {
+				return "", errors.New("loc too long")
+			}
+			text.Write(v)
+		case xml.EndElement:
+			return strings.TrimSpace(text.String()), nil
+		case xml.Comment, xml.ProcInst:
+			continue
+		default:
+			return "", errors.New("non-text content in loc")
+		}
+	}
+}
+
 // Only child sitemap paths on the declared public origin may be requested.
 // A listed page is never fetched unless it was selected independently in the plan.
 func (s *scanner) maps(ctx context.Context, agent *robots.Policy) MapFacts {
@@ -254,14 +279,17 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) MapFacts {
 		u, _ := url.Parse(path)
 		if !allowed(ctx, agent, u) {
 			m.Complete = false
+			m.Unavailable = true
 			continue
 		}
 		r := s.fetch(ctx, path, min(remaining, 50<<20))
 		if r.problem != "" {
 			m.Complete = false
+			m.Unavailable = true
 			continue
 		}
 		if r.code != 200 {
+			m.Unavailable = m.Unavailable || unavailableStatus(r.code)
 			m.Issue = fmt.Sprintf("sitemap HTTP %d", r.code)
 			m.Complete = false
 			continue
@@ -325,8 +353,8 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) MapFacts {
 						m.Issue = "duplicate loc"
 					}
 					loc = true
-					var raw string
-					if e = d.DecodeElement(&raw, &v); e != nil {
+					raw, err := readLocation(d)
+					if err != nil {
 						m.Complete = false
 						if lr.N > 0 {
 							m.Issue = "invalid loc XML"
@@ -339,8 +367,7 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) MapFacts {
 						m.Complete = false
 						return m
 					}
-					raw = strings.TrimSpace(raw)
-					ref, e := url.Parse(raw)
+					ref, e := url.Parse(wireURL(raw))
 					if e != nil || ref.User != nil || ref.Fragment != "" || ref.Scheme+"://"+ref.Host != s.p.Policy.PublicOrigin || !validPath(ref.RequestURI()) {
 						m.Issue = "invalid or non-public loc"
 						continue

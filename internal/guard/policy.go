@@ -23,7 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const Version = "1.0.0"
+const Version = "1.0.1"
 const Day = "2006-01-02"
 
 var ident = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$`)
@@ -65,7 +65,7 @@ type Case struct {
 type Plan struct {
 	Policy        Policy
 	InventoryHash string
-	SelectedBy    map[string]string
+	SelectedBy    map[string]string `json:"-"` // Display only, never part of snapshot identity.
 	Cases         []Case
 	Hash          string
 	ByID, ByPath  map[string]Case              `json:"-"`
@@ -74,6 +74,14 @@ type Plan struct {
 }
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+
+// Old snapshots discarded some canonical and structured data evidence.
+// Bind the extraction format to the plan, including browser-enforced plans.
+func (p *Plan) refreshHash() {
+	p.Hash = ""
+	data, _ := json.Marshal(p)
+	p.Hash = digest(append([]byte("guard-evidence-v2\n"), data...))
+}
 func boundedRead(r io.Reader, size int64) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, size+1))
 	if int64(len(b)) > size {
@@ -149,6 +157,44 @@ func Origin(s string) (string, error) {
 	}
 	return u.Scheme + "://" + host, nil
 }
+
+// Escape non-ASCII bytes before parsing. Otherwise net/url can drop RawPath
+// when a literal Unicode segment and an escaped separator occur together.
+// Normalize the hex case of path escapes without decoding delimiters.
+// Preserve query order and original query escapes.
+func wireURL(s string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	inPath := true
+	start := 0
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '?' || s[i] == '#':
+			inPath = false
+		case inPath && s[i] == '%' && i+2 < len(s):
+			for j := i + 1; j <= i+2; j++ {
+				if s[j] >= 'a' && s[j] <= 'f' {
+					b.WriteString(s[start:j])
+					b.WriteByte(s[j] - 'a' + 'A')
+					start = j + 1
+				}
+			}
+			i += 2
+		case s[i] >= 0x80:
+			b.WriteString(s[start:i])
+			b.WriteByte('%')
+			b.WriteByte(hex[s[i]>>4])
+			b.WriteByte(hex[s[i]&15])
+			start = i + 1
+		}
+	}
+	if start == 0 {
+		return s
+	}
+	b.WriteString(s[start:])
+	return b.String()
+}
+
 func validPath(s string) bool {
 	if !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.ContainsAny(s, "#\\ \n\r\t") || len(s) > 4096 {
 		return false
@@ -202,10 +248,12 @@ func compile(p Policy, inv []byte) (*Plan, error) {
 	if p.BuildHeader != "" && !headerName.MatchString(p.BuildHeader) {
 		return nil, errors.New("invalid build_header")
 	}
-	for _, v := range p.Sitemaps {
+	for i, v := range p.Sitemaps {
+		v = wireURL(v)
 		if !validPath(v) {
 			return nil, errors.New("invalid sitemap path")
 		}
+		p.Sitemaps[i] = v
 	}
 	plan := &Plan{ByID: map[string]Case{}, ByPath: map[string]Case{}, Groups: map[string]map[string]string{}, Matches: map[string][]string{}}
 	r := csv.NewReader(bytes.NewReader(inv))
@@ -231,6 +279,7 @@ func compile(p Policy, inv []byte) (*Plan, error) {
 			}
 		}
 		code, _ := strconv.Atoi(fields[3])
+		fields[2] = wireURL(fields[2])
 		c := Case{fields[0], fields[1], fields[2], code, fields[4], fields[5], strings.ToLower(fields[6]), fields[7], fields[8], fields[9], fields[10], fields[11], fields[12]}
 		redirect := slices.Contains([]int{301, 302, 303, 307, 308}, code)
 		if !ident.MatchString(c.ID) || !ident.MatchString(c.Role) || !validPath(c.Path) || plan.ByID[c.ID].ID != "" || plan.ByPath[c.Path].ID != "" ||
@@ -289,8 +338,7 @@ func compile(p Policy, inv []byte) (*Plan, error) {
 		return nil, err
 	}
 	plan.Policy = p
-	data, _ := json.Marshal(plan)
-	plan.Hash = digest(data)
+	plan.refreshHash()
 	return plan, nil
 }
 
@@ -316,6 +364,7 @@ func (plan *Plan) compileRules(p *Policy, counts map[string]int) error {
 	covered := map[string]bool{}
 	for i := range p.Rules {
 		r := &p.Rules[i]
+		r.PathPrefix = wireURL(r.PathPrefix)
 		if r.Mode == "" {
 			r.Mode = "require"
 		}

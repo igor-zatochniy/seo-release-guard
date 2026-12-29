@@ -28,6 +28,8 @@ tea-S50,variant,/tea/?sku=S50,200,tea,,en,,tea,S50,,,
 
 The parent must have status 200, the same product and locale, and no parent of its own. A parent canonical rule requires self, indexing and robots expectations on the target. Each case requires a critical HTTP rule in require mode without aggregation. Every inventory path must be unique and start with one slash. Keep the exact order of query parameters. The loader rejects fragments, duplicate query keys and empty values. The SKU column matches one `sku` value. Public path segments and valid SKU identifiers are visible in reports. Never put sensitive information in them.
 
+Inventory paths, path prefixes, links and sitemap locations share one URL representation. Literal UTF-8 path bytes and their percent escapes compare equally, including lowercase hex digits. Encoded separators stay encoded. Two rows for the same normalized URL are rejected. Keep query escaping and parameter order consistent.
+
 Use the stable case ID for references. `redirect` is the target case ID for a 301, 302, 303, 307 or 308. Targets must be listed direct 200s. Retired pages may expect 404 or 410. `group` joins language alternatives for a product or page. `locale` uses language or language-region codes, e.g. `uk` or `uk-UA`. A nonempty `marker` requires a marker rule and an exact `data-seo-page` value. This helps distinguish a storefront from a login or fallback page.
 
 ## Rule fields
@@ -49,7 +51,13 @@ Use the stable case ID for references. `redirect` is the target case ID for a 30
 
 Set `sitemaps: [/sitemap.xml]` when using sitemap rules. For a global `clean` check select one stable control URL so the report contains a single result. If your catalog intentionally publishes SKU pages, use explicit membership rules instead of the global SKU prohibition.
 
+Each sitemap `loc` must contain text or CDATA. A nested XML element makes the location invalid, including in a sitemap index. The scanner stops before queuing an invalid child location.
+
+For `product: main`, the checker follows `mainEntity` and `mainEntityOfPage` on the current page and resolves local `@id` references across scripts. Without an explicit relationship, provide a single unambiguous top-level or `@graph` product or product group. Recommendations and list items alone cannot satisfy the rule. For a group, declare `productGroupID` and link the variants through `hasVariant`. Variant cases require their exact SKU.
+
 ## Decisions
+
+All critical checks need usable evidence from both environments. An inaccessible production page, a production timeout or a production 5xx withholds approval even when every candidate check passes. An observed 404 on a newly added URL is a usable baseline. If the candidate violates a mandatory rule, the confirmed blocker takes precedence over missing evidence.
 
 - `mode: require` is the default. Every failing critical case blocks, including pre-existing defects.
 - `mode: no_regression` blocks newly observed violations and changed failure evidence. An unchanged failure remains a warning. An unavailable comparison may require a retry.
@@ -58,6 +66,8 @@ Set `sitemaps: [/sitemap.xml]` when using sitemap rules. For a global `clean` ch
 - Confirmed blockers take priority over incomplete evidence. An invalid build identity takes priority over both. Dependent HTML checks are skipped when HTTP already failed.
 
 Aggregate a batch of confirmed failures by adding `threshold: {count: 5, percent: 2, operator: and}` to a rule. Percent is a whole number from 1 to 100. Use `or` to trigger on either boundary. The denominator is the original matched count. Mandatory unknowns still withhold approval.
+
+Canonical comparisons include every observed HTML and HTTP target in order. A changed second target or a changed external path counts as a regression. Reports use opaque identifiers for unlisted targets and include an evidence suffix when a short description omits details. Copy the entire `Actual` value from the reviewed result when issuing a waiver.
 
 A waiver matches a single rule, case and exact observed string. It cannot turn unknown evidence or a mismatched build into a pass. The end date is inclusive in UTC. Review the ticket, owner, reason and actual evidence in the policy before approval.
 

@@ -11,6 +11,7 @@ function render(input, url) {
   const lines = rows.filter(x => x.Decision === 'block'||x.Decision === 'unknown').slice(0,8)
     .map(x => '- **'+safe(x.Rule)+'** · `'+safe(x.Case)+'` · '+safe(x.Decision));
   return [marker,'## SEO Release Guard · '+verdict,'',
+    '**'+num(input.BaselineReceived)+' / '+num(input.Cases)+'** production responses · '+
     '**'+num(input.Received)+' / '+num(input.Cases)+'** candidate responses · '+
     num(input.Blockers)+' blockers · '+num(input.Unknown)+' unverified · '+
     num(input.Fixed)+' fixed · '+num(input.Warnings)+' warnings','',

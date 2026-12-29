@@ -23,7 +23,8 @@ nav{border-top:1px solid #e4eaf1}footer{color:#52677e;font-size:13px;overflow-wr
 <main>
 <div class="flex hero"><div><div class="eyebrow">RELEASE CHECK &nbsp;/&nbsp; {{.Profile}}</div>
 <h1>{{if eq .Code 0}}Required checks passed{{else if eq .Code 1}}Release blocked{{else if eq .Code 2}}Evidence incomplete{{else}}Check failed{{end}}</h1>
-<div class="muted">{{.Reason}} · {{if .Verified}}Build ID checked{{else}}Build not verified{{end}}</div></div><span class="badge {{.Verdict}}">{{.Verdict}}</span></div>
+<div class="muted">{{.Reason}} · {{if .Verified}}Both builds verified{{else}}Release evidence unverified{{end}}</div>
+<div class="muted">Production {{.BaselineReceived}} / {{.Cases}} responses · Production build {{if .BaselineVerified}}verified{{else}}unverified{{end}} · Candidate build {{if .CandidateVerified}}verified{{else}}unverified{{end}}</div></div><span class="badge {{.Verdict}}">{{.Verdict}}</span></div>
 <div class="stats"><div><span>Candidate responses</span><b>{{.Received}} / {{.Cases}}</b></div><div><span>Blocking checks</span><b>{{.Blockers}}</b></div><div><span>Unverified required</span><b>{{.Unknown}}</b></div><div><span>Fixed checks</span><b>{{.Fixed}}</b></div><div><span>Warnings & waivers</span><b>{{.Warnings}}</b></div></div>
 <div class="panel">
 <div class="filters"><input type="search" id="q" placeholder="Find URL, case, evidence…" aria-label="Search">

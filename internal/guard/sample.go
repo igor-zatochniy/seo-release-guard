@@ -2,6 +2,7 @@ package guard
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -47,7 +48,10 @@ func (p *Plan) sample(cfg Sample, counts map[string]int) error {
 		key := c.Role + "/" + c.Locale
 		buckets[key] = append(buckets[key], ranked{c.ID, digest([]byte(cfg.Seed + "/" + c.ID))})
 	}
-	for _, bucket := range buckets {
+	// The first edge to a dependency supplies its explanation. Keep both
+	// the initial queue and the expansion of locale clusters deterministic.
+	for _, key := range slices.Sorted(maps.Keys(buckets)) {
+		bucket := buckets[key]
 		slices.SortFunc(bucket, func(a, b ranked) int { return strings.Compare(a.rank, b.rank) })
 		limit := cfg.PerLocale[p.ByID[bucket[0].id].Role]
 		for _, x := range bucket[:min(limit, len(bucket))] {
@@ -58,7 +62,7 @@ func (p *Plan) sample(cfg Sample, counts map[string]int) error {
 		c := p.ByID[queue[i]]
 		add(c.Parent, "canonical target")
 		add(c.Redirect, "redirect target")
-		for _, path := range p.Groups[c.Group] {
+		for _, path := range slices.Sorted(maps.Values(p.Groups[c.Group])) {
 			add(p.ByPath[path].ID, "locale cluster")
 		}
 	}

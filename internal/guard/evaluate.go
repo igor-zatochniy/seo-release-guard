@@ -18,6 +18,8 @@ type Result struct {
 	Version, Profile, PlanHash, Build, BaselineBuild, Time, Verdict, Reason          string
 	Code, Cases, Received, Requests, Blockers, Unknown, Fixed, Warnings, Regressions int
 	Verified                                                                         bool
+	BaselineVerified, CandidateVerified                                              bool
+	BaselineReceived                                                                 int
 	Rows                                                                             []Row
 }
 type observation struct{ state, actual string }
@@ -174,8 +176,17 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 	return unknown("unsupported check")
 }
 
+func unavailableStatus(status int) bool {
+	return status == 408 || status >= 500
+}
+
 func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
-	res := Result{Schema: 1, Version: Version, Profile: p.Policy.Profile, PlanHash: p.Hash, Build: candidate.Build, BaselineBuild: base.Build, Time: now.UTC().Format(time.RFC3339), Cases: len(p.Cases), Requests: int(base.Requests + candidate.Requests), Verified: candidate.Verified}
+	res := Result{
+		Schema: 1, Version: Version, Profile: p.Policy.Profile, PlanHash: p.Hash,
+		Build: candidate.Build, BaselineBuild: base.Build, Time: now.UTC().Format(time.RFC3339),
+		Cases: len(p.Cases), Requests: int(base.Requests + candidate.Requests),
+		BaselineVerified: base.Verified, CandidateVerified: candidate.Verified,
+	}
 	res.Inventory = p.Policy.RequiredCases
 	for _, s := range []Snapshot{base, candidate} {
 		if s.Schema != 1 || s.PlanHash != p.Hash || s.Fatal != "" || p.Policy.BuildHeader != "" && s.Build == "" {
@@ -189,16 +200,27 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 		}
 	}
 	for _, c := range p.Cases {
+		if f := base.Pages[c.ID]; f.Problem == "" && f.Status != 0 && !unavailableStatus(f.Status) {
+			res.BaselineReceived++
+		}
 		f := candidate.Pages[c.ID]
 		if f.Problem == "" && f.Status != 0 {
 			res.Received++
 		}
 	}
+	missingBuild := p.Policy.BuildHeader != "" && (!base.Verified || !candidate.Verified)
+	res.Verified = p.Policy.BuildHeader != "" && !missingBuild && res.BaselineReceived == res.Cases && res.Received == res.Cases
 	for _, r := range p.Policy.Rules {
-		var fail []int
+		var fail, missingBaseline []int
 		for _, id := range p.Matches[r.ID] {
 			c := p.ByID[id]
 			before, after := p.observe(base, r, c), p.observe(candidate, r, c)
+			if status := base.Pages[id].Status; r.Check == "http" && unavailableStatus(status) {
+				before = unknown(fmt.Sprintf("production unavailable (HTTP %d)", status))
+			}
+			if r.Check == "sitemap" && base.Sitemap.Unavailable {
+				before = unknown("production sitemap unavailable")
+			}
 			row := Row{Rule: r.ID, Case: id, URL: p.Display(c.Path), Role: c.Role, Check: r.Check, Severity: r.Severity, Mode: r.Mode, Expected: p.expected(r, c), Before: before.actual, Actual: after.actual, State: after.state, Decision: "pass", Change: "stable"}
 			blocking := r.Mode != "observe" && r.Severity == "critical"
 			if r.Check == "canonical" && candidate.Pages[id].HTML {
@@ -218,14 +240,16 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 				} else if before.state == "pass" && before.actual != after.actual {
 					row.Change = "allowed"
 				}
-				if r.Mode == "no_regression" && before.state == "unknown" {
-					row.Decision = "unknown"
-				}
 			case "unknown":
 				row.Change = "unverified"
 				row.Decision = "unknown"
 			case "fail":
-				if before.state == "fail" && after.actual == before.actual {
+				same := before.actual == after.actual
+				if r.Check == "canonical" {
+					a, b := base.Pages[id], candidate.Pages[id]
+					same = slices.Equal(a.Canonical, b.Canonical) && slices.Equal(a.Header, b.Header)
+				}
+				if before.state == "fail" && same {
 					row.Change = "existing"
 				} else if before.state == "pass" || before.state == "fail" {
 					row.Change = "regression"
@@ -249,6 +273,9 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 					fail = append(fail, len(res.Rows))
 				}
 			}
+			if before.state == "unknown" && blocking {
+				missingBaseline = append(missingBaseline, len(res.Rows))
+			}
 			if row.Decision == "unknown" && (!blocking || r.OnUnknown == "report") {
 				row.Decision = "warning"
 			}
@@ -262,6 +289,13 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 				}
 			}
 		}
+		// Thresholds and waivers can relax confirmed violations, never
+		// missing production evidence. Preserve confirmed blockers.
+		for _, i := range missingBaseline {
+			if res.Rows[i].Decision != "block" {
+				res.Rows[i].Decision = "unknown"
+			}
+		}
 	}
 	for _, row := range res.Rows {
 		switch row.Decision {
@@ -273,6 +307,9 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 			res.Warnings++
 		}
 	}
+	if missingBuild && res.Unknown == 0 {
+		res.Unknown++
+	}
 	switch {
 	case res.Blockers > 0:
 		res.Code = 1
@@ -282,6 +319,11 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 		res.Code = 2
 		res.Verdict = "INCONCLUSIVE"
 		res.Reason = "missing mandatory evidence"
+		if missingBuild {
+			res.Reason = "production or candidate build unverified"
+		} else if res.BaselineReceived < res.Cases {
+			res.Reason = "incomplete production scan"
+		}
 	default:
 		res.Verdict = "PASSED"
 		res.Reason = "required checks satisfied"
@@ -294,10 +336,14 @@ func (r Result) Summary() string {
 		fmt.Fprintf(&b, "Selected %d of %d inventory URLs\n", r.Cases, r.Inventory)
 	}
 	fmt.Fprintf(&b, "SEO RELEASE GUARD  ·  %s  ·  %s\n%s\n%d/%d responses  |  %d blockers  |  %d unknown  |  %d fixed  |  %d warnings\n", r.Profile, r.Verdict, r.Reason, r.Received, r.Cases, r.Blockers, r.Unknown, r.Fixed, r.Warnings)
+	fmt.Fprintf(&b, "Production %d/%d responses  |  build verified: production %t, candidate %t\n", r.BaselineReceived, r.Cases, r.BaselineVerified, r.CandidateVerified)
 	n := 0
 	for _, row := range r.Rows {
 		if row.Decision == "block" || row.Decision == "unknown" {
 			fmt.Fprintf(&b, "\n%s  %s  %s\n  expected  %s\n  observed  %s\n", strings.ToUpper(row.Decision), row.Rule, row.URL, row.Expected, row.Actual)
+			if row.Change == "no baseline" {
+				fmt.Fprintf(&b, "  production  %s\n", row.Before)
+			}
 			n++
 			if n == 10 {
 				break

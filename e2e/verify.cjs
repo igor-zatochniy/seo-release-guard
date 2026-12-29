@@ -20,7 +20,8 @@ function demo(scenario,code,ui=true){
  run(code,'demo','--scenario',scenario,'--out',out,...(ui?strict:[]));
  const data=JSON.parse(fs.readFileSync(path.join(out,'result.json')));
  assert.equal(data.Code,code);
- assert.equal(verify({job:'success',code:String(code),build:'demo-'+scenario,summary:summarize(data)}),code===0);
+ const baselineBuild=scenario==='rollback'?'demo-fixed':'demo-unchanged';
+ assert.equal(verify({job:'success',code:String(code),build:'demo-'+scenario,baselineBuild,summary:summarize(data)}),code===0);
  console.log(scenario,data.Verdict,data.Blockers+' blockers',data.Fixed+' fixed');
  return data;
 }

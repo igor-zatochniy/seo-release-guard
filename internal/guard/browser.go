@@ -80,8 +80,6 @@ func (p *Plan) RequireBrowser() bool {
 			p.Policy.Rules[i] = r
 		}
 	}
-	p.Hash = ""
-	b, _ := json.Marshal(p)
-	p.Hash = digest(b)
+	p.refreshHash()
 	return found
 }

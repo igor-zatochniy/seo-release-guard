@@ -49,6 +49,7 @@ func ReadJSON(file string, dst any) error {
 func (r Result) comment() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<!-- seo-release-guard:%s -->\n## SEO Release Guard · %s\n\n**%s** · %d/%d candidate responses · %d blockers · %d unverified · %d fixed · %d warnings\n", r.Profile, r.Verdict, r.Profile, r.Received, r.Cases, r.Blockers, r.Unknown, r.Fixed, r.Warnings)
+	fmt.Fprintf(&b, "\nProduction %d/%d responses · build verified %t · candidate build verified %t\n", r.BaselineReceived, r.Cases, r.BaselineVerified, r.CandidateVerified)
 	if r.Build != "" {
 		fmt.Fprintf(&b, "\nBuild `%s`\n", r.Build)
 	}

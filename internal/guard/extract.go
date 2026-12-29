@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -62,7 +63,7 @@ func resolved(base *url.URL, s string) (*url.URL, bool) {
 	if s == "" || strings.ContainsAny(s, "\\\r\n\t ") {
 		return nil, false
 	}
-	u, e := url.Parse(s)
+	u, e := url.Parse(wireURL(s))
 	if e != nil || u.User != nil {
 		return nil, false
 	}
@@ -79,21 +80,21 @@ func resolved(base *url.URL, s string) (*url.URL, bool) {
 func (p *Plan) ref(base *url.URL, s string, absolute bool) string {
 	u, ok := resolved(base, s)
 	if !ok || strings.Contains(s, "#") {
-		return "[invalid URL]"
+		return "[invalid URL " + digest([]byte(strings.TrimSpace(s)))[:24] + "]"
 	}
 	if absolute {
-		v, _ := url.Parse(strings.TrimSpace(s))
+		v, _ := url.Parse(wireURL(strings.TrimSpace(s)))
 		if !v.IsAbs() {
-			return "[relative URL]"
+			return "[relative URL " + digest([]byte(u.String()))[:24] + "]"
 		}
 	}
 	if u.Scheme+"://"+u.Host != p.Policy.PublicOrigin {
-		return "[wrong origin " + digest([]byte(u.Scheme + "://" + u.Host))[:10] + "]"
+		return "[wrong origin " + digest([]byte(u.String()))[:24] + "]"
 	}
 	if c, yes := p.ByPath[u.RequestURI()]; yes {
 		return c.ID
 	}
-	return "[unlisted " + digest([]byte(u.RequestURI()))[:12] + "]"
+	return "[unlisted " + digest([]byte(u.RequestURI()))[:24] + "]"
 }
 func (p *Plan) target(ref string) string {
 	if c, ok := p.ByID[ref]; ok {
@@ -133,7 +134,13 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 		f.Problem = "unreadable HTML"
 		return
 	}
-	z := html.NewTokenizer(reader)
+	// Keep BOM-based charset detection, then strip only the leading marker
+	// from the decoded stream. A later U+FEFF is ordinary document text.
+	decoded := bufio.NewReader(reader)
+	if prefix, _ := decoded.Peek(3); bytes.Equal(prefix, []byte{0xef, 0xbb, 0xbf}) {
+		_, _ = decoded.Discard(3)
+	}
+	z := html.NewTokenizer(decoded)
 	z.SetMaxBuf(1 << 20)
 	base, _ := url.Parse(p.Policy.PublicOrigin + c.Path)
 	hasBase, head, inert, script := false, true, 0, false
@@ -153,7 +160,7 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 		f.Index = ""
 	}
 	f.Alternates = map[string]string{}
-	var products productScan
+	products := productScan{page: base}
 	for {
 		tt := z.Next()
 		if tt == html.ErrorToken {
@@ -275,118 +282,18 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 	f.Product = products.result(c)
 }
 
-type productScan struct {
-	nodes            []map[string]any
-	size, visits     int
-	limited, invalid bool
-}
-
-func (s *productScan) collect(raw []byte) {
-	s.size += len(raw)
-	if s.size > 1<<20 || len(raw) > 512<<10 {
-		s.limited = true
-		return
-	}
-	var v any
-	if json.Unmarshal(raw, &v) != nil {
-		s.invalid = true
-		return
-	}
-	s.visit(v, 0)
-}
-func (s *productScan) visit(v any, depth int) {
-	s.visits++
-	if s.limited || depth > 32 || s.visits > 12000 {
-		s.limited = true
-		return
-	}
-	switch x := v.(type) {
-	case []any:
-		for _, item := range x {
-			s.visit(item, depth+1)
-		}
-	case map[string]any:
-		if len(s.nodes) >= 2048 {
-			s.limited = true
-			return
-		}
-		s.nodes = append(s.nodes, x)
-		for _, item := range x {
-			s.visit(item, depth+1)
-		}
-	}
-}
-func typed(n map[string]any, t string) bool {
-	list, ok := n["@type"].([]any)
-	if !ok {
-		list = []any{n["@type"]}
-	}
-	for _, v := range list {
-		if v == t || v == "https://schema.org/"+t || v == "http://schema.org/"+t {
-			return true
-		}
-	}
-	return false
-}
-func (s productScan) result(c Case) string {
-	if s.limited {
-		return "unknown"
-	}
-	if s.invalid {
-		return "invalid JSON-LD"
-	}
-	unknown, other := false, false
-	byID := map[string]map[string]any{}
-	for _, n := range s.nodes {
-		if id, ok := n["@id"].(string); ok && len(n) > 1 {
-			if _, exists := byID[id]; exists {
-				return "unknown"
-			}
-			byID[id] = n
-		}
-	}
-	for _, n := range s.nodes {
-		if typed(n, "ProductGroup") && n["productGroupID"] == c.Product {
-			list, ok := n["hasVariant"].([]any)
-			if !ok {
-				list = []any{n["hasVariant"]}
-			}
-			for _, v := range list {
-				child, _ := v.(map[string]any)
-				if id, ok := child["@id"].(string); ok && len(child) == 1 {
-					child = byID[id]
-				}
-				if child == nil {
-					unknown = true
-					continue
-				}
-				if typed(child, "Product") && c.SKU == "" {
-					return "main"
-				}
-			}
-		}
-		if !typed(n, "Product") {
-			continue
-		}
-		if c.SKU != "" && n["sku"] == c.SKU || c.SKU == "" && (n["productID"] == c.Product || n["sku"] == c.Product) {
-			return "main"
-		}
-		if n["sku"] == nil && n["productID"] == nil {
-			unknown = true
-		} else {
-			other = true
-		}
-	}
-	if unknown {
-		return "unknown"
-	}
-	if other {
-		return "different product"
-	}
-	return "missing Product"
-}
-
 func (p *Plan) canon(f Facts, c Case) (state, actual string) {
+	if f.CanonUnknown {
+		return "unknown", "incomplete canonical evidence"
+	}
+	// Waivers use the exact reported value. Bind any lossy description
+	// to all observed HTML and HTTP references, including their counts.
+	defer func() {
+		if state == "fail" && (len(f.Canonical) > 1 || len(f.Header) > 0 || strings.Contains(actual, "REDACTED")) {
+			data, _ := json.Marshal([2][]string{f.Canonical, f.Header})
+			actual += " [evidence " + digest(data)[:24] + "]"
+		}
+	}()
 	if len(f.Canonical) > 1 {
 		return "fail", fmt.Sprintf("%d HTML tags (first %s)", len(f.Canonical), p.target(f.Canonical[0]))
 	}
@@ -405,9 +312,6 @@ func (p *Plan) canon(f Facts, c Case) (state, actual string) {
 		if v != got {
 			return "fail", "HTTP Link conflicts: " + p.target(v)
 		}
-	}
-	if f.CanonUnknown {
-		return "unknown", "incomplete Link headers"
 	}
 	return "pass", p.target(got)
 }

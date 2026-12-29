@@ -2,6 +2,12 @@
 
 The verification workflow in this project tests the checker against synthetic pages. The separate storefront workflow is designed for a shop pipeline. It needs the shop's actual deployment IDs, origins and reviewed policy.
 
+## Upgrading to 1.0.1
+
+Update the checker and the reusable workflow together. The decision job requires `EXPECTED_BASELINE_BUILD` from the trusted `baseline-build` input alongside `EXPECTED_BUILD`. It checks both build identities, both verification flags and the number of responses from each environment against the case count. Older summaries cannot authorize a deployment.
+
+Collect a fresh production snapshot after upgrading. Version 1.0.1 changes the plan digest to invalidate snapshots that lack the new canonical and product evidence. Review existing canonical waivers against the new report before reusing them.
+
 ## Installation
 
 1. Place a reviewed copy of this repository under `tools/seo-guard` in the store repository without its Git metadata. Copy `.github/workflows/storefront.yml` to the store's own `.github/workflows`. Put the reviewed catalog and policy under `seo/`.
