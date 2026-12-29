@@ -3,5 +3,5 @@
   "private": true,
   "version": "1.0.0",
   "description": "Optional Playwright evidence collection",
-  "devDependencies": { "playwright": "1.62.1" }
+  "devDependencies": { "playwright": "1.66.1" }
 }
