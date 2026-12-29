@@ -2,6 +2,14 @@
 
 The verification workflow in this project tests the checker against synthetic pages. The separate storefront workflow is designed for a shop pipeline. It needs the shop's actual deployment IDs, origins and reviewed policy.
 
+## Upgrading to 1.0.4
+
+1. Update the checker and `e2e/variants.cjs` together. Pin the reviewed version in your deployment workflow.
+2. Run a fresh comparison against both environments. The plan digest changed because earlier snapshots cannot identify individual sitemap and browser mismatches. Replaying them with this version returns exit 3.
+3. Review exceptions for redirects, canonical targets, SKU listings and browser checks. A failure may now include an evidence suffix. Only copy a new `Actual` after confirming the specific exception is still justified.
+
+Custom browser adapters still return `selected` or `wrong build` for those outcomes. A mismatch needs `wrong SKU`, `wrong price`, `wrong currency` or `wrong URL` followed by ` [evidence <24 lowercase hex digits>]`. Use the bundled adapter as a reference for identifying the observed path, SKU, price and currency across builds. A bare mismatch label now counts as missing evidence and stops mandatory checks.
+
 ## Upgrading to 1.0.2
 
 Update the checker and the reusable workflow together. The decision job requires `EXPECTED_BASELINE_BUILD` from the trusted `baseline-build` input alongside `EXPECTED_BUILD`. It checks both build identities, both verification flags and the number of responses from each environment against the case count. Older summaries cannot authorize a deployment.

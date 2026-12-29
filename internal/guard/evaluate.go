@@ -63,6 +63,16 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 	if r.Check == "sitemap" {
 		m := s.Sitemap
 		if r.Expect == "clean" {
+			if m.SKUCount > 0 {
+				if m.SKUHash == "" {
+					return unknown("missing sitemap SKU evidence")
+				}
+				reason := fmt.Sprintf("SKU entries in sitemap: %d [evidence %s]", m.SKUCount, m.SKUHash)
+				if m.Issue != "" {
+					reason = m.Issue + " · " + reason
+				}
+				return observed(false, reason)
+			}
 			if m.Issue != "" {
 				return observed(false, m.Issue)
 			}
@@ -95,6 +105,11 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 		a := fmt.Sprint(f.Status)
 		if f.Status >= 300 && f.Status < 400 {
 			a += " → " + p.target(f.Location)
+			// Display URLs may redact values or normalize escapes. Bind
+			// exceptions to the precise destination of a failed redirect.
+			if target, ok := p.ByID[f.Location]; ok && (f.Status != c.Status || c.Redirect != f.Location) {
+				a += " [evidence " + digest([]byte(target.Path))[:24] + "]"
+			}
 		}
 		return observed(f.Status == c.Status && c.Redirect == f.Location, a)
 	}
@@ -143,6 +158,9 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 	case "variant_ui":
 		if f.UI == "" {
 			return unknown("browser observation missing")
+		}
+		if f.UI != "selected" && !uiMismatch.MatchString(f.UI) {
+			return unknown("incomplete browser evidence")
 		}
 		return observed(f.UI == "selected", f.UI)
 	case "hreflang":
@@ -211,9 +229,19 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 		Schema: 1, Version: Version, Profile: p.Policy.Profile, PlanHash: p.Hash,
 		Build: candidate.Build, BaselineBuild: base.Build, Time: now.UTC().Format(time.RFC3339),
 		Cases: len(p.Cases), Requests: int(base.Requests + candidate.Requests),
-		BaselineVerified: base.Verified, CandidateVerified: candidate.Verified,
+		BaselineVerified: base.Verified && base.Fatal == "", CandidateVerified: candidate.Verified && candidate.Fatal == "",
 	}
 	res.Inventory = p.Policy.RequiredCases
+	// Keep responses already collected even when build verification stops
+	// a scan. Count only pages belonging to the current plan.
+	for _, c := range p.Cases {
+		if f := base.Pages[c.ID]; f.Problem == "" && f.Status != 0 && !unavailableStatus(f.Status) {
+			res.BaselineReceived++
+		}
+		if f := candidate.Pages[c.ID]; f.Problem == "" && f.Status != 0 {
+			res.Received++
+		}
+	}
 	for _, s := range []Snapshot{base, candidate} {
 		if s.Schema != 1 || s.PlanHash != p.Hash || s.Fatal != "" || p.Policy.BuildHeader != "" && s.Build == "" {
 			res.Code = 3
@@ -225,19 +253,10 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 			return res
 		}
 	}
-	for _, c := range p.Cases {
-		if f := base.Pages[c.ID]; f.Problem == "" && f.Status != 0 && !unavailableStatus(f.Status) {
-			res.BaselineReceived++
-		}
-		f := candidate.Pages[c.ID]
-		if f.Problem == "" && f.Status != 0 {
-			res.Received++
-		}
-	}
 	missingBuild := p.Policy.BuildHeader != "" && (!base.Verified || !candidate.Verified)
 	res.Verified = p.Policy.BuildHeader != "" && !missingBuild && res.BaselineReceived == res.Cases && res.Received == res.Cases
 	for _, r := range p.Policy.Rules {
-		var fail, missingBaseline []int
+		var fail, missingEvidence []int
 		for _, id := range p.Matches[r.ID] {
 			c := p.ByID[id]
 			before, after := p.observe(base, r, c), p.observe(candidate, r, c)
@@ -272,6 +291,9 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 			case "fail":
 				same := before.actual == after.actual
 				switch r.Check {
+				case "http":
+					a, b := base.Pages[id], candidate.Pages[id]
+					same = a.Status == b.Status && a.Location == b.Location
 				case "links":
 					same = base.Pages[id].SKUHash == candidate.Pages[id].SKUHash
 				case "product":
@@ -280,7 +302,14 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 					a, b := base.Pages[id], candidate.Pages[id]
 					same = slices.Equal(a.Canonical, b.Canonical) && slices.Equal(a.Header, b.Header)
 				}
-				if before.state == "fail" && same {
+				// A missing sibling might account for all of the missing SKUs.
+				// A smaller partial sample does not prove a changed violation.
+				subsetUnknown := r.Check == "sitemap" && r.Expect == "clean" &&
+					!candidate.Sitemap.Complete && candidate.Sitemap.Issue == "" &&
+					candidate.Sitemap.SKUCount < base.Sitemap.SKUCount
+				if before.state == "fail" && subsetUnknown {
+					row.Change = "unverified"
+				} else if before.state == "fail" && same {
 					row.Change = "existing"
 				} else if before.state == "pass" || before.state == "fail" {
 					row.Change = "regression"
@@ -304,8 +333,18 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 					fail = append(fail, len(res.Rows))
 				}
 			}
-			if before.state == "unknown" && blocking {
-				missingBaseline = append(missingBaseline, len(res.Rows))
+			// A known finding can coexist with an unavailable sibling file.
+			// Do not let a waiver, threshold or unchanged finding hide it.
+			incompleteMap := r.Check == "sitemap" && (candidate.Sitemap.Unavailable ||
+				r.Expect == "clean" && !candidate.Sitemap.Complete)
+			if incompleteMap {
+				if row.Evidence != "" {
+					row.Evidence += " · "
+				}
+				row.Evidence += "Candidate sitemap scan incomplete"
+			}
+			if blocking && (before.state == "unknown" || incompleteMap) {
+				missingEvidence = append(missingEvidence, len(res.Rows))
 			}
 			if row.Decision == "unknown" && (!blocking || r.OnUnknown == "report") {
 				row.Decision = "warning"
@@ -321,8 +360,8 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 			}
 		}
 		// Thresholds and waivers can relax confirmed violations, never
-		// missing production evidence. Preserve confirmed blockers.
-		for _, i := range missingBaseline {
+		// missing evidence from either side. Preserve confirmed blockers.
+		for _, i := range missingEvidence {
 			if res.Rows[i].Decision != "block" {
 				res.Rows[i].Decision = "unknown"
 			}

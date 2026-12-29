@@ -205,10 +205,21 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 		}
 		t := z.Token()
 		name := t.Data
+		// Starting foreign content implicitly closes the HTML head. Process
+		// that transition before skipping the subtree, except inside templates.
+		if head && inert == 0 {
+			if tt == html.EndTagToken {
+				if name == "head" || name == "body" || name == "html" || name == "br" {
+					head = false
+				}
+			} else if !slices.Contains([]string{"html", "head", "link", "script", "style", "meta", "base", "noscript", "title", "noframes", "basefont", "bgsound", "template"}, name) {
+				head = false
+			}
+		}
 		if name == "template" || name == "svg" || name == "math" {
 			if tt == html.EndTagToken {
 				inert = max(0, inert-1)
-			} else if tt == html.StartTagToken {
+			} else if tt == html.StartTagToken || name == "template" {
 				inert++
 			}
 			continue
@@ -220,9 +231,6 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 			if name == rawText {
 				rawText = ""
 			}
-			if name == "head" {
-				head = false
-			}
 			if name == "script" {
 				script = false
 			}
@@ -230,9 +238,6 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 		}
 		if name == "script" || name == "style" || name == "title" || name == "noscript" {
 			rawText = name
-		}
-		if head && !slices.Contains([]string{"html", "head", "link", "script", "style", "meta", "base", "noscript", "title", "noframes", "basefont", "bgsound"}, name) {
-			head = false
 		}
 		a := map[string]string{}
 		for _, v := range t.Attr {
@@ -332,8 +337,15 @@ func (p *Plan) canon(f Facts, c Case) (state, actual string) {
 	// Waivers use the exact reported value. Bind any lossy description
 	// to all observed HTML and HTTP references, including their counts.
 	defer func() {
-		if state == "fail" && (len(f.Canonical) > 1 || len(f.Header) > 0 || strings.Contains(actual, "REDACTED")) {
-			data, _ := json.Marshal([2][]string{f.Canonical, f.Header})
+		if state != "fail" {
+			return
+		}
+		var exactPath string
+		if len(f.Canonical) == 1 {
+			exactPath = p.ByID[f.Canonical[0]].Path
+		}
+		if len(f.Canonical) > 1 || len(f.Header) > 0 || exactPath != "" && actual != exactPath {
+			data, _ := json.Marshal([]any{f.Canonical, f.Header, exactPath})
 			actual += " [evidence " + digest(data)[:24] + "]"
 		}
 	}()

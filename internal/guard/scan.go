@@ -36,6 +36,8 @@ type MapFacts struct {
 	Complete, Unavailable bool
 	Issue                 string
 	Files, Entries        int
+	SKUCount              int    `json:",omitempty"`
+	SKUHash               string `json:",omitempty"`
 }
 type Snapshot struct {
 	Schema                        int
@@ -278,13 +280,29 @@ func sitemapURL(raw, origin string) (*url.URL, bool) {
 
 // Only child sitemap paths on the declared public origin may be requested.
 // A listed page is never fetched unless it was selected independently in the plan.
-func (s *scanner) maps(ctx context.Context, agent *robots.Policy) MapFacts {
-	m := MapFacts{Listed: map[string]bool{}, Complete: true}
+func (s *scanner) maps(ctx context.Context, agent *robots.Policy) (m MapFacts) {
+	m = MapFacts{Listed: map[string]bool{}, Complete: true}
+	// Keep at most one file's SKU digests in memory. Include the source map
+	// and multiplicity, but ignore ordering within and between sitemap files.
+	var files, entriesWithSKU []string
+	var source string
+	flush := func() {
+		if len(entriesWithSKU) != 0 {
+			files = append(files, digest([]byte(source+"\x00"+evidenceSet(entriesWithSKU))))
+			entriesWithSKU = nil
+		}
+	}
+	defer func() {
+		flush()
+		m.SKUHash = evidenceSet(files)
+	}()
 	todo := append([]string{}, s.p.Policy.Sitemaps...)
 	seen := map[string]bool{}
 	remaining := int64(100 << 20)
 	for len(todo) > 0 {
+		flush()
 		path := todo[0]
+		source = path
 		todo = todo[1:]
 		if seen[path] || m.Files >= 64 || remaining < 1 || ctx.Err() != nil {
 			m.Complete = false
@@ -432,7 +450,8 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) MapFacts {
 							m.Listed[c.ID] = true
 						}
 						if location.Query().Has("sku") {
-							m.Issue = "variant SKU listed in sitemap"
+							m.SKUCount++
+							entriesWithSKU = append(entriesWithSKU, digest([]byte(path)))
 						}
 					}
 				}

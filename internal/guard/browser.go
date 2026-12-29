@@ -6,8 +6,13 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 )
+
+// A coarse mismatch label alone cannot establish equality across builds.
+// Only accept known labels and opaque identities from the trusted adapter.
+var uiMismatch = regexp.MustCompile(`^wrong (SKU|price|currency|URL) \[evidence [0-9a-f]{24}\]$`)
 
 type uiInput struct {
 	Origin, Build, Header string
@@ -57,10 +62,15 @@ func (p *Plan) browser(ctx context.Context, s *Snapshot, o Options) {
 		f := s.Pages[id]
 		switch result[id] {
 		case "wrong build":
+			s.Verified = false
 			s.Fatal = "browser received a different build"
 			return
-		case "selected", "wrong SKU", "wrong price", "wrong currency", "wrong URL":
+		case "selected":
 			f.UI = result[id]
+		default:
+			if uiMismatch.MatchString(result[id]) {
+				f.UI = result[id]
+			}
 		}
 		s.Pages[id] = f
 	}

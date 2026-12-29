@@ -10,11 +10,13 @@ A product team needs to fix eight variant canonicals. Seven now point at the rig
 
 ![A blocked release with seven fixes and one remaining variant](docs/report.png)
 
-[Download v1.0.3](https://github.com/igor-zatochniy/seo-release-guard/releases/tag/v1.0.3) · [Watch the demo](docs/releases/v1.0.3/demo.gif) · [Run it locally](#run-the-demo) · [Write a policy](docs/policy.md) · [Protect a deployment](docs/github-actions.md) · [Design and tests](docs/design.md)
+[Download v1.0.4](https://github.com/igor-zatochniy/seo-release-guard/releases/tag/v1.0.4) · [Watch the demo](docs/releases/v1.0.4/demo.gif) · [Run it locally](#run-the-demo) · [Write a policy](docs/policy.md) · [Protect a deployment](docs/github-actions.md) · [Design and tests](docs/design.md)
+
+**Upgrading to v1.0.4?** Capture fresh snapshots, update the browser adapter and review existing waivers. See the [upgrade notes](docs/github-actions.md#upgrading-to-104).
 
 ## Run the demo
 
-On Windows x64, download [`seo-guard.exe`](https://github.com/igor-zatochniy/seo-release-guard/releases/download/v1.0.3/seo-guard.exe) and double-click it to run the built-in example. When Windows provides a separate interactive console, Guard opens an animated offline report in your default HTML viewer. The example uses two temporary loopback servers and saves reports under `%TEMP%\seo-guard-demo-*`. From a terminal, run `.\seo-guard.exe --help` for commands. The report respects reduced-motion preferences.
+On Windows x64, download [`seo-guard.exe`](https://github.com/igor-zatochniy/seo-release-guard/releases/download/v1.0.4/seo-guard.exe) and double-click it to run the built-in example. When Windows provides a separate interactive console, Guard opens an animated offline report in your default HTML viewer. The example uses two temporary loopback servers and saves reports under `%TEMP%\seo-guard-demo-*`. From a terminal, run `.\seo-guard.exe --help` for commands. The report respects reduced-motion preferences.
 
 Use Go 1.26 or later. The demo starts two temporary storefronts on loopback and uses an embedded inventory. No credentials, database or external shop required.
 

@@ -36,8 +36,14 @@ function demo(scenario,code,ui=true){
  const pass=demo('fixed',0);assert.equal(pass.Fixed,8);assert.equal(pass.Warnings,0);
  assert.equal(demo('rollback',1,false).Regressions,1);
  const ui=demo('wrong-weight',1);
- assert.equal(ui.Rows.find(x=>x.Decision==='block').Actual,'wrong SKU');
- demo('incomplete',2,false);demo('mixed',3,false);
+ assert.match(ui.Rows.find(x=>x.Decision==='block').Actual,/^wrong SKU \[evidence [0-9a-f]{24}\]$/);
+ demo('incomplete',2,false);
+ const mixed=demo('mixed',3,false);
+ const collected=JSON.parse(fs.readFileSync(path.join(dir,'mixed','candidate.json')));
+ assert.equal(mixed.BaselineReceived,20);
+ assert.equal(mixed.Received,Object.values(collected.Pages).filter(f=>f.Status&&!f.Problem).length);
+ assert.equal(mixed.CandidateVerified,false);
+ await require('./evidence.cjs')(exe,dir);
  const ref=path.join(dir,'partial');
  run(1,'replay','--require-ui','--config',policy,'--baseline',path.join(ref,'baseline.json'),'--snapshot',path.join(ref,'candidate.json'),'--out',path.join(dir,'replay'));
  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'replay/result.json'))).Rows,partial.Rows);

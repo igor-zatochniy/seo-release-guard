@@ -71,7 +71,13 @@ All critical checks need usable evidence from both environments. An inaccessible
 
 Aggregate a batch of confirmed failures by adding `threshold: {count: 5, percent: 2, operator: and}` to a rule. Percent is a whole number from 1 to 100. Use `or` to trigger on either boundary. The denominator is the original matched count. Mandatory unknowns still withhold approval.
 
-Canonical comparisons include every observed HTML and HTTP target in order. A changed second target or a changed external path counts as a regression. Reports use opaque identifiers for unlisted targets and include an evidence suffix when a short description omits details. Copy the entire `Actual` value from the reviewed result when issuing a waiver.
+Canonical comparisons include every observed HTML and HTTP target in order. A changed second target or a changed external path counts as a regression. A top-level SVG or MathML element ends the HTML head, so canonical and alternate links after it do not count as head metadata. Content inside a template stays isolated.
+
+Reports use opaque identifiers for unlisted targets and include an evidence suffix when a short description omits details. Copy the entire `Actual` value from the reviewed result when issuing a waiver.
+
+- `http` compares the redirect status and the specific destination. Two destinations with the same masked query string have separate waiver identities.
+- `sitemap: clean` tracks SKU locations per file, including repeated entries. Reordering locations preserves their identity. A missing file can coexist with a known violation. If a mandatory check has incomplete coverage, a waiver or threshold cannot grant approval.
+- `variant_ui` identifies the observed URL, selected SKU, price and currency together. Changing one wrong price to another changes the evidence even if the label stays the same. A browser build mismatch invalidates the build and retains completed response counts.
 
 - `links` compares every internal SKU destination, including repeated links. Reordering the links preserves their identity. Reports show one stable example and a digest of the set with its counts.
 - `product` compares the mismatched main product ID, SKU, group ID or variant SKUs. Unrelated name and price changes do not create a new identity failure.
