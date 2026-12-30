@@ -132,6 +132,9 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 		}
 		return observed((f.Index == "open") == (r.Expect == "open"), f.Index)
 	case "links":
+		if f.LinksLimited {
+			return unknown("link resolution limit")
+		}
 		if f.Links > 0 {
 			if f.SKUHash == "" {
 				return unknown("incomplete SKU link evidence")
@@ -178,7 +181,11 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 					returns[lang] = s.Pages[id].Alternates[c.Locale]
 				}
 			}
-			data, _ := json.Marshal([2]map[string]string{f.Alternates, returns})
+			edges := []any{f.Alternates, returns}
+			if f.InvalidLangHash != "" {
+				edges = append(edges, f.InvalidLangHash)
+			}
+			data, _ := json.Marshal(edges)
 			return observed(false, description+" [evidence "+digest(data)[:24]+"]")
 		}
 		if f.LangProblem != "" {
@@ -255,6 +262,7 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 	}
 	missingBuild := p.Policy.BuildHeader != "" && (!base.Verified || !candidate.Verified)
 	res.Verified = p.Policy.BuildHeader != "" && !missingBuild && res.BaselineReceived == res.Cases && res.Received == res.Cases
+	waivedHTTP := make(map[string]bool)
 	for _, r := range p.Policy.Rules {
 		var fail, missingEvidence []int
 		for _, id := range p.Matches[r.ID] {
@@ -325,6 +333,9 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 				for _, x := range p.Policy.Exceptions {
 					if x.Rule == r.ID && x.Case == id && x.Actual == after.actual && x.Until >= now.UTC().Format(Day) && row.Decision != "unknown" {
 						row.Decision = "waived"
+						if r.Check == "http" {
+							waivedHTTP[id] = true
+						}
 						row.Evidence += fmt.Sprintf(" · Waiver %s · %s · %s through %s UTC", x.Ticket, x.Owner, x.Reason, x.Until)
 						break
 					}
@@ -367,7 +378,14 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 			}
 		}
 	}
-	for _, row := range res.Rows {
+	for i := range res.Rows {
+		row := &res.Rows[i]
+		// Resolve dependencies after processing all rules. A waiver for
+		// the HTTP status cannot stand in for required HTML observations.
+		if row.Decision == "skip" && waivedHTTP[row.Case] && row.Severity == "critical" && row.Mode != "observe" {
+			row.Decision = "unknown"
+			row.Change = "unverified"
+		}
 		switch row.Decision {
 		case "block":
 			res.Blockers++

@@ -67,7 +67,7 @@ All critical checks need usable evidence from both environments. An inaccessible
 - `mode: no_regression` blocks newly observed violations and changed failure evidence. An unchanged failure remains a warning. An unavailable comparison may require a retry.
 - `mode: observe` reports failures and missing evidence without blocking.
 - `severity: critical` is the default. `warning` is advisory. Use `on_unknown: stop` for mandatory evidence. Advisory checks can use `report`.
-- Confirmed blockers take priority over incomplete evidence. An invalid build identity takes priority over both. Dependent HTML checks are skipped when HTTP already failed.
+- Confirmed blockers take priority over incomplete evidence. An invalid build identity takes priority over both. Dependent HTML checks are skipped while the HTTP failure blocks deployment. If the HTTP failure is waived, each required HTML check still needs evidence. For example, an exception for a 404 cannot prove that the page has the expected canonical.
 
 Aggregate a batch of confirmed failures by adding `threshold: {count: 5, percent: 2, operator: and}` to a rule. Percent is a whole number from 1 to 100. Use `or` to trigger on either boundary. The denominator is the original matched count. Mandatory unknowns still withhold approval.
 
@@ -75,13 +75,13 @@ Canonical comparisons include every observed HTML and HTTP target in order. A ch
 
 Reports use opaque identifiers for unlisted targets and include an evidence suffix when a short description omits details. Copy the entire `Actual` value from the reviewed result when issuing a waiver.
 
-- `http` compares the redirect status and the specific destination. Two destinations with the same masked query string have separate waiver identities.
-- `sitemap: clean` tracks SKU locations per file, including repeated entries. Reordering locations preserves their identity. A missing file can coexist with a known violation. If a mandatory check has incomplete coverage, a waiver or threshold cannot grant approval.
+- `http` requires a single redirect destination. Multiple `Location` headers fail even if the first one matches. Two destinations with the same masked query string have separate waiver identities.
+- `indexing` distinguishes HTML, HTTP and combined `noindex` sources. An exception for a meta tag alone cannot cover a new header. With `--ambiguous-headers` only a confirmed HTML directive can establish candidate `noindex`.
+- `sitemap: clean` tracks issues and SKU locations per file, including repeated SKU entries. Reordering locations preserves their identity. A missing file can coexist with a known violation. If a mandatory check has incomplete coverage, a waiver or threshold cannot grant approval. A response without an XML root cannot prove absence. A well-formed empty `urlset` has no members and fails the `clean` check.
 - `variant_ui` identifies the observed URL, selected SKU, price and currency together. Changing one wrong price to another changes the evidence even if the label stays the same. A browser build mismatch invalidates the build and retains completed response counts.
-
-- `links` compares every internal SKU destination, including repeated links. Reordering the links preserves their identity. Reports show one stable example and a digest of the set with its counts.
+- `links` resolves anchors and area links against the first document `base` with an `href`, including an empty value. Browser URL parsing handles spaces, line wraps, escaped query keys and semicolons in values. The scanner never fetches these destinations. Reordering links preserves their identity. Reports show one stable example and a digest of the set with its counts.
 - `product` compares the mismatched main product ID, SKU, group ID or variant SKUs. Unrelated name and price changes do not create a new identity failure.
-- `hreflang` checks each expected return link even when the other page is outside the rule selector. Conflicting targets for the same return language fail in either order. Repeating an identical target is allowed. Changed targets are part of the recorded evidence.
+- `hreflang` checks each expected return link even when the other page is outside the rule selector. Conflicting targets for the same return language fail in either order. Repeating an identical target is allowed. Changes to invalid language codes or their destinations also change the evidence. The report retains only a digest of these invalid pairs.
 
 A waiver matches a single rule, case and exact observed string. It cannot turn unknown evidence or a mismatched build into a pass. The end date is inclusive in UTC. Review the ticket, owner, reason and actual evidence in the policy before approval.
 
@@ -108,6 +108,7 @@ sampling:
 ```
 
 - Defaults per environment are 4 workers, 2 HTTP requests per second, one retry, a 10-second attempt timeout and a 3-minute shared run deadline. Adjust `--workers`, `--rps`, `--retries`, `--timeout` and `--deadline` to match your infrastructure. Browser traffic is separate.
+- The link check budgets 64 MiB per page for URL resolution, counting the base URL and each potentially query-bearing link together. Exceeding this budget leaves the link check unverified. Other checks can still use the page.
 - Origins are operator inputs. The HTTP client restricts resolved network destinations, never follows redirects automatically and never fetches a canonical target outside the approved plan. `--local` is limited to literal loopback origins. Use an isolated approved ingress for private staging.
 - Optional `SEO_GUARD_PRODUCTION_AUTH` and `SEO_GUARD_CANDIDATE_AUTH` contain the complete Authorization header value for their own HTTPS origin. Never pass credentials to an origin supplied by PR code. These headers are not forwarded to the browser.
 - `--ambiguous-headers` treats candidate X-Robots-Tag noindex as unattributed when an edge may have injected it. A confirmed HTML noindex is still evaluated. Use a production-equivalent endpoint for release approval.

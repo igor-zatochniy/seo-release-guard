@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/igor-zatochniy/seo-release-guard/internal/crawler"
 	"github.com/igor-zatochniy/seo-release-guard/internal/international"
+	whatwg "github.com/nlnwa/whatwg-url/url"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 )
@@ -27,7 +29,9 @@ type Facts struct {
 	CanonUnknown                         bool
 	Alternates                           map[string]string
 	LangProblem                          string
+	InvalidLangHash                      string `json:",omitempty"`
 	Links                                int
+	LinksLimited                         bool `json:",omitempty"`
 	FirstSKU                             string
 	SKUHash                              string `json:",omitempty"`
 	Marker                               bool
@@ -97,6 +101,68 @@ func resolved(base *url.URL, s string) (*url.URL, bool) {
 	return u, e == nil
 }
 
+// Navigation follows browser URL rules. Never use these permissive results
+// as fetch targets or to validate canonical, alternate or HTTP references.
+func documentBase(page *url.URL, href string) (*whatwg.Url, error) {
+	doc, err := whatwg.Parse(page.String())
+	if err != nil || href == "" {
+		return doc, err
+	}
+	base, err := doc.Parse(href)
+	if err != nil {
+		// Relative links cannot resolve against a malformed base in Chrome.
+		// Absolute HTTP(S) links remain usable.
+		return whatwg.Parse("about:blank")
+	}
+	if base.Scheme() == "data" || base.Scheme() == "javascript" {
+		return doc, nil
+	}
+	return base, nil
+}
+
+func (p *Plan) skuLinks(f *Facts, base *whatwg.Url, origin string, hrefs []string) {
+	// A long document base can be expanded for every short relative
+	// link. Bound that amplification independently of the HTML byte limit.
+	const budget = 64 << 20
+	remaining, baseSize := budget, len(base.Href(true))
+	pending := hrefs[:0]
+	for _, href := range hrefs {
+		if base.Query() == "" && !strings.Contains(href, "?") {
+			continue
+		}
+		remaining -= baseSize + len(href)
+		if remaining < 0 {
+			f.LinksLimited = true
+			return
+		}
+		pending = append(pending, href)
+	}
+	var keys []string
+	for _, href := range pending {
+		u, err := base.Parse(href)
+		if err != nil || u.Query() == "" {
+			continue
+		}
+		if dest := u.Scheme() + "://" + u.Host(); dest != p.Policy.PublicOrigin && dest != origin {
+			continue
+		}
+		if !u.SearchParams().Has("sku") {
+			continue
+		}
+		path := wireURL(u.Pathname() + u.Search())
+		keys = append(keys, digest([]byte(path)))
+		// Pick a stable public example, independent of anchor order.
+		example := "[unlisted SKU]"
+		if _, listed := p.ByPath[path]; listed {
+			example = safePath(path)
+		}
+		if f.FirstSKU == "" || example < f.FirstSKU {
+			f.FirstSKU = example
+		}
+	}
+	f.Links, f.SKUHash = len(keys), evidenceSet(keys)
+}
+
 // ref never rewrites an absolute preview canonical into a production URL.
 // Persist references by inventory ID so arbitrary query values cannot reach logs.
 func (p *Plan) ref(base *url.URL, s string, absolute bool) string {
@@ -161,7 +227,7 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 	z := html.NewTokenizer(withoutBOM(reader))
 	z.SetMaxBuf(1 << 20)
 	base, _ := url.Parse(p.Policy.PublicOrigin + c.Path)
-	hasBase, head, inert, script := false, true, 0, false
+	head, inert, script := true, 0, false
 	rawText := ""
 	hc := crawler.CanonicalHeaders(h.Values("Link"))
 	f.CanonUnknown = !hc.Complete
@@ -177,10 +243,13 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 	if ambiguous && f.Index != "open" {
 		f.Index = ""
 	}
+	headerNoindex := f.Index == "header noindex"
 	f.Alternates = map[string]string{}
 	var conflicts map[string][]string
+	var invalidLang map[string]bool
 	products := productScan{page: base}
-	var skuKeys []string
+	var hrefs []string
+	var navigation *whatwg.Url
 	for {
 		tt := z.Next()
 		if tt == html.ErrorToken {
@@ -250,10 +319,18 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 		}
 		switch name {
 		case "base":
-			if !hasBase && head {
-				if u, ok := resolved(base, a["href"]); ok {
-					base = u
-					hasBase = true
+			// Only the first base with an href applies, even when empty.
+			// Resolve all navigation links after parsing the document.
+			if href, present := a["href"]; present && navigation == nil {
+				navigation, e = documentBase(products.page, href)
+				if e != nil {
+					f.Problem = "invalid document URL"
+					return
+				}
+				if parsed, err := url.Parse(navigation.Href(true)); err == nil {
+					base = parsed
+				} else {
+					products.limited = true
 				}
 			}
 		case "link":
@@ -270,6 +347,15 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 			if hasToken(a["rel"], "alternate") && a["hreflang"] != "" {
 				lang := strings.ToLower(a["hreflang"])
 				if !international.ValidLanguage(lang) {
+					if invalidLang == nil {
+						invalidLang = make(map[string]bool)
+					}
+					key := digest([]byte(lang + "\x00" + p.ref(base, a["href"], true)))
+					if !invalidLang[key] && len(invalidLang) >= 128 {
+						f.LangProblem = "limit"
+						continue
+					}
+					invalidLang[key] = true
 					if f.LangProblem == "" {
 						f.LangProblem = "invalid language"
 					}
@@ -296,22 +382,16 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 		case "meta":
 			if (strings.EqualFold(a["name"], "robots") || strings.EqualFold(a["name"], "googlebot")) && directives(a["content"], false) {
 				f.Index = "meta noindex"
+				if headerNoindex {
+					f.Index = "meta + header noindex"
+				}
 			}
 		case "script":
 			typ, _, _ := mime.ParseMediaType(a["type"])
 			script = typ == "application/ld+json"
 		case "a", "area":
-			if u, ok := resolved(base, a["href"]); ok && (u.Scheme+"://"+u.Host == p.Policy.PublicOrigin || u.Scheme+"://"+u.Host == origin) && u.Query().Has("sku") {
-				path := u.RequestURI()
-				skuKeys = append(skuKeys, digest([]byte(path)))
-				// Pick a stable public example, independent of anchor order.
-				example := "[unlisted SKU]"
-				if _, listed := p.ByPath[path]; listed {
-					example = safePath(path)
-				}
-				if f.FirstSKU == "" || example < f.FirstSKU {
-					f.FirstSKU = example
-				}
+			if href, present := a["href"]; present {
+				hrefs = append(hrefs, href)
 			}
 		}
 	}
@@ -323,7 +403,17 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 		data, _ := json.Marshal(slices.Compact(targets))
 		f.Alternates[lang] = conflictingAlternate + digest(data)[:24] + "]"
 	}
-	f.Links, f.SKUHash = len(skuKeys), evidenceSet(skuKeys)
+	f.InvalidLangHash = evidenceSet(slices.Collect(maps.Keys(invalidLang)))
+	if len(hrefs) > 0 {
+		if navigation == nil {
+			navigation, e = documentBase(products.page, "")
+			if e != nil {
+				f.Problem = "invalid document URL"
+				return
+			}
+		}
+		p.skuLinks(f, navigation, origin, hrefs)
+	}
 	// Relative references use the document base. Page identity still
 	// belongs to the original public URL even when a base tag is present.
 	products.base = base

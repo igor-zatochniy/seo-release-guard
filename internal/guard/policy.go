@@ -23,7 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const Version = "1.0.4"
+const Version = "1.0.5-dev"
 const Day = "2006-01-02"
 
 var ident = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$`)
@@ -75,12 +75,12 @@ type Plan struct {
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
-// Earlier snapshots lack per-file sitemap and browser mismatch identities
-// and can count body metadata as head content. Recollect both sides.
+// Earlier snapshots can omit duplicate redirects, invalid alternates,
+// noindex sources, SKU links and map errors. Recollect both sides.
 func (p *Plan) refreshHash() {
 	p.Hash = ""
 	data, _ := json.Marshal(p)
-	p.Hash = digest(append([]byte("guard-evidence-v4\n"), data...))
+	p.Hash = digest(append([]byte("guard-evidence-v5\n"), data...))
 }
 func boundedRead(r io.Reader, size int64) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, size+1))

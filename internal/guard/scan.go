@@ -138,7 +138,14 @@ func (p *Plan) Scan(ctx context.Context, origin, build string, o Options) (Snaps
 				if r.problem == "" {
 					if r.code >= 300 && r.code < 400 {
 						base, _ := url.Parse(p.Policy.PublicOrigin + c.Path)
-						f.Location = p.ref(base, r.h.Get("Location"), false)
+						if locations := r.h.Values("Location"); len(locations) > 1 {
+							// Location is a single destination. Keep the order and
+							// multiplicity without persisting any raw header values.
+							key := digest([]byte(strings.Join(locations, "\x00")))
+							f.Location = fmt.Sprintf("[multiple Location headers: %d, evidence %s]", len(locations), key[:24])
+						} else {
+							f.Location = p.ref(base, r.h.Get("Location"), false)
+						}
 					} else if r.code == 200 {
 						p.extract(&f, c, r.h, r.data, origin, o.AmbiguousHeaders)
 					}
@@ -284,9 +291,18 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) (m MapFacts) {
 	m = MapFacts{Listed: map[string]bool{}, Complete: true}
 	// Keep at most one file's SKU digests in memory. Include the source map
 	// and multiplicity, but ignore ordering within and between sitemap files.
-	var files, entriesWithSKU []string
-	var source string
+	var files, entriesWithSKU, issues []string
+	var source, firstIssue string
 	flush := func() {
+		// A second empty or malformed file must not disappear behind a
+		// previous error with the same label. Keep file paths private.
+		if m.Issue != "" {
+			issues = append(issues, digest([]byte(source+"\x00"+m.Issue)))
+			if firstIssue == "" || m.Issue < firstIssue {
+				firstIssue = m.Issue
+			}
+			m.Issue = ""
+		}
 		if len(entriesWithSKU) != 0 {
 			files = append(files, digest([]byte(source+"\x00"+evidenceSet(entriesWithSKU))))
 			entriesWithSKU = nil
@@ -294,6 +310,9 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) (m MapFacts) {
 	}
 	defer func() {
 		flush()
+		if len(issues) != 0 {
+			m.Issue = fmt.Sprintf("%s [evidence %s]", firstIssue, evidenceSet(issues))
+		}
 		m.SKUHash = evidenceSet(files)
 	}()
 	todo := append([]string{}, s.p.Policy.Sitemaps...)
@@ -353,7 +372,12 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) (m MapFacts) {
 				break
 			}
 			if e == io.EOF {
-				if root == "" || entries == 0 {
+				if root == "" {
+					// EOF after whitespace, a declaration or comments alone
+					// cannot establish that a URL is absent from the map.
+					m.Complete = false
+					m.Issue = "missing sitemap root"
+				} else if entries == 0 {
 					m.Issue = "empty sitemap"
 				}
 				break
