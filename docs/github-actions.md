@@ -2,9 +2,9 @@
 
 The verification workflow in this project tests the checker against synthetic pages. The separate storefront workflow is designed for a shop pipeline. It needs the shop's actual deployment IDs, origins and reviewed policy.
 
-## Using main after 1.0.4
+## Upgrading to 1.0.5
 
-The development build uses a new plan digest. Run `check` with live production and candidate origins before reusing a saved baseline. A snapshot from 1.0.4 or earlier lacks the new evidence and returns exit 3 with this build. Keep the matching binary with archived snapshots for historical replays.
+Version 1.0.5 uses a new plan digest. Run `check` with live production and candidate origins to capture a fresh baseline. A snapshot from 1.0.4 or earlier lacks the new evidence and returns exit 3 with this build. Keep the matching binary with archived snapshots for historical replays.
 
 Review exceptions for redirects, indexing, alternate links, SKU links and sitemap errors. Check the observed values in the new report before renewing exceptions. An HTTP exception for a missing page leaves required HTML checks unverified and returns exit 2 unless another violation blocks deployment.
 
