@@ -208,8 +208,18 @@ func directives(v string, header bool) bool {
 	}
 	return false
 }
+
+// HTML uses only these five characters for whitespace. A non-breaking
+// space starts body text and does not separate link relation tokens.
+const htmlWhitespace = " \t\n\f\r"
+
 func hasToken(value, token string) bool {
-	return slices.Contains(strings.Fields(strings.ToLower(value)), token)
+	for _, part := range strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune(htmlWhitespace, r) }) {
+		if strings.EqualFold(part, token) {
+			return true
+		}
+	}
+	return false
 }
 func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin string, ambiguous bool) {
 	content, _, _ := mime.ParseMediaType(h.Get("Content-Type"))
@@ -264,7 +274,7 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 			if script {
 				products.collect(b)
 				script = false
-			} else if rawText == "" && len(bytes.TrimSpace(b)) != 0 {
+			} else if head && rawText == "" && len(bytes.Trim(b, htmlWhitespace)) != 0 {
 				head = false
 			}
 			continue
@@ -305,13 +315,17 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 			}
 			continue
 		}
-		if name == "script" || name == "style" || name == "title" || name == "noscript" {
+		if name == "script" || name == "style" || name == "title" || name == "noscript" || name == "noframes" {
 			rawText = name
 		}
 		a := map[string]string{}
 		for _, v := range t.Attr {
 			if _, ok := a[v.Key]; !ok {
-				a[v.Key] = strings.TrimSpace(v.Val)
+				if v.Key == "data-seo-page" || v.Key == "rel" {
+					a[v.Key] = v.Val
+				} else {
+					a[v.Key] = strings.TrimSpace(v.Val)
+				}
 			}
 		}
 		if c.Marker != "" && a["data-seo-page"] == c.Marker {
@@ -330,7 +344,7 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 				if parsed, err := url.Parse(navigation.Href(true)); err == nil {
 					base = parsed
 				} else {
-					products.limited = true
+					products.incomplete = true
 				}
 			}
 		case "link":

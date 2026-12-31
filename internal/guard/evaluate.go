@@ -151,9 +151,9 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 		if f.Product == "unknown" || f.Product == "" {
 			return unknown("incomplete or ambiguous JSON-LD")
 		}
-		if f.Product == "different product" {
+		if f.Product == "different product" || f.Product == "invalid JSON-LD" {
 			if f.ProductHash == "" {
-				return unknown("missing product identity")
+				return unknown("missing product evidence")
 			}
 			return observed(false, f.Product+" [evidence "+f.ProductHash+"]")
 		}

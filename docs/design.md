@@ -17,7 +17,7 @@ Use a unique artifact directory per run. Only trust results from the current suc
 
 ## Acceptance and limits
 
-The sample catalog uses two products, two locales, two sizes, independent landing pages, navigation, an old redirect and a retired page. The fixture is synthetic. Optional Playwright evidence checks the selected size, price and currency through an adapter, independently from server-rendered metadata. The adapter checks the expected build on the main response. The example does not place orders or test inventory changes.
+The sample catalog uses two products, two locales, two sizes, independent landing pages, navigation, an old redirect and a retired page. The fixture is synthetic. Optional Playwright evidence checks the selected size, price and currency through an adapter, independently from server-rendered metadata. The adapter checks the expected build on the final document and each redirect in its navigation chain. The example does not place orders or test inventory changes.
 
 Each sitemap file is limited to 50 MiB decompressed and 50,000 locations. A run reads at most 64 files and 100 MiB of decoded XML per environment. HTML responses are capped at 4 MiB, tokens at 1 MiB and robots.txt at 512 KiB. The JSON-LD collector has independent depth, object and byte budgets. A local limit can produce incomplete evidence. Review resource budgets before increasing plan sizes. Full reports and compact snapshots are currently held in memory.
 

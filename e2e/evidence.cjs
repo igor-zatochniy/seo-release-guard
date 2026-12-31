@@ -9,7 +9,7 @@ const {promisify} = require('node:util');
 const execFile = promisify(require('node:child_process').execFile);
 const {verify,summarize} = require('../integration/gate.cjs');
 
-async function storefront(build,price,wrongBuild) {
+async function storefront(build,price,wrongBuild,redirect) {
   const server = http.createServer((req,res)=>{
     const browser = req.headers['sec-fetch-dest'] === 'document';
     if (browser && wrongBuild) res.statusCode = 503;
@@ -19,8 +19,19 @@ async function storefront(build,price,wrongBuild) {
       res.end('User-agent: *\nAllow: /\n');
       return;
     }
+    if(browser && redirect && req.url!=='/landing') {
+      const first = req.url==='/v?sku=ABC';
+      if(first && redirect==='missing') res.removeHeader('X-Build');
+      if(!first && redirect==='mixed') res.setHeader('X-Build','other');
+      res.writeHead(302, {Location:first?'/intermediate':'/landing'});
+      res.end();
+      return;
+    }
     res.setHeader('Content-Type','text/html; charset=utf-8');
-    res.end('<html><body><div data-selected-sku="ABC" data-price="'+price+
+    // A storefront can restore the requested URL after navigation. The
+    // final DOM and address alone cannot prove that every hop matched.
+    const restore = browser && redirect ? '<script>history.replaceState(null,"","/v?sku=ABC")</script>' : '';
+    res.end('<html><body>'+restore+'<div data-selected-sku="ABC" data-price="'+price+
       '" data-currency="USD">ABC</div></body></html>');
   });
   await new Promise((resolve,reject)=>{
@@ -39,7 +50,7 @@ module.exports = async function verifyBrowserEvidence(exe,root) {
     'id,role,path,status,parent,redirect,locale,group,product,sku,price,currency,marker\n'+
     'p,variant,/v?sku=ABC,200,,,,,product,ABC,12.00,USD,\n');
   const live = await storefront('live','13.00',false);
-  async function run(name,price,expected,{waiver,wrongBuild=false}={}) {
+  async function run(name,price,expected,{waiver,wrongBuild=false,redirect}={}) {
     const out = path.join(dir,name);
     const config = path.join(dir,name+'.yaml');
     const yaml = ['version: 1','profile: browser-evidence','inventory: catalog.csv',
@@ -49,7 +60,7 @@ module.exports = async function verifyBrowserEvidence(exe,root) {
     if(waiver) yaml.push('exceptions:',
       '  - {rule: PRICE, case: p, owner: qa, ticket: T1, until: "2099-12-31", reason: reviewed, actual: '+JSON.stringify(waiver)+'}');
     fs.writeFileSync(config,yaml.join('\n')+'\n');
-    const next = await storefront('next',price,wrongBuild);
+    const next = await storefront('next',price,wrongBuild,redirect);
     try {
       const args = ['check','--local','--config',config,'--production',origin(live),
         '--candidate',origin(next),'--baseline-build','live','--build','next','--out',out,
@@ -62,7 +73,7 @@ module.exports = async function verifyBrowserEvidence(exe,root) {
       const r = read(out,'result');
       assert.equal(r.Code,expected);
       assert.equal(verify({job:'success',code:String(code),build:'next',baselineBuild:'live',summary:summarize(r)}),expected===0);
-      if(wrongBuild) {
+      if(expected===3) {
         assert.equal(r.Reason,'browser received a different build');
         assert.equal(r.CandidateVerified,false);
         assert.equal(read(out,'candidate').Verified,false);
@@ -86,6 +97,9 @@ module.exports = async function verifyBrowserEvidence(exe,root) {
     assert.equal((await run('same-waived','13.00',0,{waiver})).Decision,'waived');
     assert.equal((await run('changed-waived','99.00',1,{waiver})).Decision,'block');
     await run('wrong-build','12.00',3,{wrongBuild:true});
+    await run('verified-redirects','12.00',0,{redirect:'verified'});
+    await run('missing-redirect-build','12.00',3,{redirect:'missing'});
+    await run('mixed-redirect-build','12.00',3,{redirect:'mixed'});
     console.log('Browser prices, scoped waivers and conflicting build headers · OK');
   } finally {live.close();}
 };

@@ -4,6 +4,20 @@ const { chromium } = require('playwright');
 const fs = require('node:fs');
 const {createHash} = require('node:crypto');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+
+async function matchesBuild(response) {
+  if (!input.Header) return true;
+  // goto returns only the final response. Inspect its navigation chain,
+  // excluding subresources and iframe requests.
+  for (let hop = response; ; ) {
+    if (await hop.headerValue(input.Header) !== input.Build) return false;
+    const previous = hop.request().redirectedFrom();
+    if (!previous) return true;
+    hop = await previous.response();
+    if (!hop) return false;
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({
     headless: true,
@@ -23,7 +37,7 @@ const input = JSON.parse(fs.readFileSync(0, 'utf8'));
         const url = input.Origin + test.Path;
         const response = await page.goto(url, {timeout: 10000, waitUntil:'domcontentloaded'});
         if (!response) continue;
-        if (input.Header && await response.headerValue(input.Header) !== input.Build) {
+        if (!await matchesBuild(response)) {
           result[test.ID] = 'wrong build';
           break;
         }

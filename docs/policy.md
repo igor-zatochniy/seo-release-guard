@@ -59,6 +59,8 @@ For `product: main`, the checker follows `mainEntity` and `mainEntityOfPage` on 
 
 An explicit empty `@id` resolves against the document base, including a valid HTML `base` element. An omitted `@id` leaves the node anonymous. Assign distinct identifiers to the page and product when defining both entities.
 
+JSON-LD page and product references normalize HTTP host case, default ports and the empty root path. Paths, queries, non-default ports and fragment identifiers still distinguish graph nodes. Repeated member names within one JSON object make the evidence ambiguous, including keys written with Unicode escapes. A mandatory product check then returns `INCONCLUSIVE` unless another blocker takes precedence.
+
 ## Decisions
 
 All critical checks need usable evidence from both environments. An inaccessible production page, a production timeout or a production 5xx withholds approval even when every candidate check passes. An observed 404 on a newly added URL is a usable baseline. If the candidate violates a mandatory rule, the confirmed blocker takes precedence over missing evidence.
@@ -71,7 +73,7 @@ All critical checks need usable evidence from both environments. An inaccessible
 
 Aggregate a batch of confirmed failures by adding `threshold: {count: 5, percent: 2, operator: and}` to a rule. Percent is a whole number from 1 to 100. Use `or` to trigger on either boundary. The denominator is the original matched count. Mandatory unknowns still withhold approval.
 
-Canonical comparisons include every observed HTML and HTTP target in order. A changed second target or a changed external path counts as a regression. A top-level SVG or MathML element ends the HTML head, so canonical and alternate links after it do not count as head metadata. Content inside a template stays isolated.
+Canonical comparisons include every observed HTML and HTTP target in order. A changed second target or a changed external path counts as a regression. A top-level SVG or MathML element ends the HTML head, so canonical and alternate links after it do not count as head metadata. The same applies to a non-breaking space in head text. Only HTML whitespace separates `rel` tokens. Content inside a template stays isolated. Page markers match the decoded `data-seo-page` value exactly, including any surrounding spaces.
 
 Reports use opaque identifiers for unlisted targets and include an evidence suffix when a short description omits details. Copy the entire `Actual` value from the reviewed result when issuing a waiver.
 
@@ -80,7 +82,7 @@ Reports use opaque identifiers for unlisted targets and include an evidence suff
 - `sitemap: clean` tracks issues and SKU locations per file, including repeated SKU entries. Reordering locations preserves their identity. A missing file can coexist with a known violation. If a mandatory check has incomplete coverage, a waiver or threshold cannot grant approval. A response without an XML root cannot prove absence. A well-formed empty `urlset` has no members and fails the `clean` check.
 - `variant_ui` identifies the observed URL, selected SKU, price and currency together. Changing one wrong price to another changes the evidence even if the label stays the same. A browser build mismatch invalidates the build and retains completed response counts.
 - `links` resolves anchors and area links against the first document `base` with an `href`, including an empty value. Browser URL parsing handles spaces, line wraps, escaped query keys and semicolons in values. The scanner never fetches these destinations. Reordering links preserves their identity. Reports show one stable example and a digest of the set with its counts.
-- `product` compares the mismatched main product ID, SKU, group ID or variant SKUs. Unrelated name and price changes do not create a new identity failure.
+- `product` compares the mismatched main product ID, SKU, group ID or variant SKUs. Unrelated name and price changes in valid markup do not create a new identity failure. If any scripts contain malformed JSON, the evidence also tracks their contents and counts through a digest. Reordering scripts preserves the evidence. Removing the main product while leaving a broken script in place counts as a regression.
 - `hreflang` checks each expected return link even when the other page is outside the rule selector. Conflicting targets for the same return language fail in either order. Repeating an identical target is allowed. Changes to invalid language codes or their destinations also change the evidence. The report retains only a digest of these invalid pairs.
 
 A waiver matches a single rule, case and exact observed string. It cannot turn unknown evidence or a mismatched build into a pass. The end date is inclusive in UTC. Review the ticket, owner, reason and actual evidence in the policy before approval.

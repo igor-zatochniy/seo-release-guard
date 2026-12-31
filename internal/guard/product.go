@@ -1,54 +1,96 @@
 package guard
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/url"
 	"strings"
+
+	"github.com/igor-zatochniy/seo-release-guard/internal/crawler"
 )
 
 type productScan struct {
-	nodes, roots     []map[string]any
-	page, base       *url.URL
-	size, visits     int
-	limited, invalid bool
+	nodes, roots []map[string]any
+	page, base   *url.URL
+	size, visits int
+	incomplete   bool
+	invalid      []string
 }
 
 func (s *productScan) collect(raw []byte) {
 	s.size += len(raw)
-	if s.size > 1<<20 || len(raw) > 512<<10 {
-		s.limited = true
+	if s.incomplete || s.size > 1<<20 || len(raw) > 512<<10 {
+		s.incomplete = true
 		return
 	}
-	var v any
-	if json.Unmarshal(raw, &v) != nil {
-		s.invalid = true
-		return
-	}
-	s.visit(v, 0, true)
-}
-func (s *productScan) visit(v any, depth int, root bool) {
-	s.visits++
-	if s.limited || depth > 32 || s.visits > 12000 {
-		s.limited = true
-		return
-	}
-	switch x := v.(type) {
-	case []any:
-		for _, item := range x {
-			s.visit(item, depth+1, root)
-		}
-	case map[string]any:
-		if len(s.nodes) >= 2048 {
-			s.limited = true
+	// Validate before adding any nodes. A partial object from a broken
+	// script must never enter the graph built from the other scripts.
+	if !json.Valid(raw) {
+		if len(s.invalid) >= 2048 {
+			s.incomplete = true
 			return
 		}
-		s.nodes = append(s.nodes, x)
+		s.invalid = append(s.invalid, digest(bytes.TrimSpace(raw)))
+		return
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if _, ok := s.readValue(d, 0, true); !ok {
+		s.incomplete = true
+	}
+}
+
+// Read each object member before inserting it. Unmarshalling directly into
+// a map loses duplicate names, including names spelled with JSON escapes.
+func (s *productScan) readValue(d *json.Decoder, depth int, root bool) (any, bool) {
+	s.visits++
+	if depth > 32 || s.visits > 12000 {
+		return nil, false
+	}
+	token, err := d.Token()
+	if err != nil {
+		return nil, false
+	}
+	switch token {
+	case json.Delim('['):
+		var items []any
+		for d.More() {
+			item, ok := s.readValue(d, depth+1, root)
+			if !ok {
+				return nil, false
+			}
+			items = append(items, item)
+		}
+		end, err := d.Token()
+		return items, err == nil && end == json.Delim(']')
+	case json.Delim('{'):
+		if len(s.nodes) >= 2048 {
+			return nil, false
+		}
+		node := make(map[string]any)
+		s.nodes = append(s.nodes, node)
 		if root {
-			s.roots = append(s.roots, x)
+			s.roots = append(s.roots, node)
 		}
-		for key, item := range x {
-			s.visit(item, depth+1, root && key == "@graph")
+		for d.More() {
+			name, err := d.Token()
+			key, ok := name.(string)
+			if err != nil || !ok {
+				return nil, false
+			}
+			if _, duplicate := node[key]; duplicate {
+				return nil, false
+			}
+			item, ok := s.readValue(d, depth+1, root && key == "@graph")
+			if !ok {
+				return nil, false
+			}
+			node[key] = item
 		}
+		end, err := d.Token()
+		return node, err == nil && end == json.Delim('}')
+	default:
+		return token, true
 	}
 }
 func typed(n map[string]any, t string) bool {
@@ -85,6 +127,16 @@ func (s productScan) id(v any) string {
 		return raw
 	}
 	if u, err := base.Parse(wireURL(raw)); err == nil {
+		// Compare the same HTTP authority across pages and scripts while
+		// keeping identifiers, non-default ports and queries distinct.
+		if (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
+			if host, err := crawler.NormalizeAuthority(u); err == nil {
+				u.Host = host
+			}
+			if u.Path == "" {
+				u.Path = "/"
+			}
+		}
 		return u.String()
 	}
 	return raw
@@ -174,12 +226,19 @@ func (g productGraph) match(n map[string]any, c Case) (string, string) {
 }
 
 func (s productScan) result(c Case) (string, string) {
-	if s.limited {
+	if s.incomplete {
 		return "unknown", ""
 	}
-	if s.invalid {
-		return "invalid JSON-LD", ""
+	state, key := s.mainProduct(c)
+	if len(s.invalid) > 0 {
+		// An existing syntax error cannot excuse a lost or changed main
+		// product. Ignore script order and unrelated valid fields.
+		return "invalid JSON-LD", productKey("invalid", []string{evidenceSet(s.invalid), state, key})[:24]
 	}
+	return state, key
+}
+
+func (s productScan) mainProduct(c Case) (string, string) {
 	g := productGraph{productScan: s, byID: map[string]map[string]any{}}
 	for _, n := range s.nodes {
 		if id := g.id(n); id != "" && len(n) > 1 {

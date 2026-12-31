@@ -2,6 +2,14 @@
 
 The verification workflow in this project tests the checker against synthetic pages. The separate storefront workflow is designed for a shop pipeline. It needs the shop's actual deployment IDs, origins and reviewed policy.
 
+## Using main after 1.0.5
+
+Update the CLI and `e2e/variants.cjs` together. Run a fresh comparison against both origins before using a saved baseline. The new plan digest rejects snapshots from 1.0.5 and earlier with exit code 3. Keep the corresponding release binary for historical replays.
+
+When `build_header` is configured, every redirect in a browser navigation must carry the expected build ID. A missing or conflicting value invalidates that build, even if the landing page restores the requested URL and displays the correct SKU. Check the deployment header on redirect responses as well as final pages.
+
+Review exceptions for malformed JSON-LD. Each failure now includes a digest of the broken scripts and the product outcome. Renew an exception only after inspecting the new evidence.
+
 ## Upgrading to 1.0.5
 
 Version 1.0.5 uses a new plan digest. Run `check` with live production and candidate origins to capture a fresh baseline. A snapshot from 1.0.4 or earlier lacks the new evidence and returns exit 3 with this build. Keep the matching binary with archived snapshots for historical replays.
