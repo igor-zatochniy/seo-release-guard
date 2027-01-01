@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -47,7 +48,7 @@ func initContract(ctx context.Context, origin, config, sitemap string, pages int
 	}
 	ctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
-	fmt.Printf("Reading the sitemap and up to %d live pages, %d requests per second…\n", pages, o.RPS)
+	fmt.Printf("Reading the sitemap and up to %d live pages, %d requests per second...\n", pages, o.RPS)
 	d, err := guard.NewDraft(ctx, origin, sitemaps, pages, o)
 	if err != nil {
 		return 3, err
@@ -82,13 +83,18 @@ func initContract(ctx context.Context, origin, config, sitemap string, pages int
 		limit = fmt.Sprintf(" --deadline %dm", int(t.Minutes()))
 	}
 	dir := filepath.Dir(config)
+	// PowerShell only runs a program from the current folder with its path.
+	program := "seo-guard"
+	if runtime.GOOS == "windows" {
+		program = `.\seo-guard.exe`
+	}
 	fmt.Printf(`
 Before the release, add --staging-closed if the preview is closed to crawlers:
-  seo-guard check --config %[1]s --production %[2]s --candidate PREVIEW_URL%[3]s --out %[4]s
+  %[7]s check --config %[1]s --production %[2]s --candidate PREVIEW_URL%[3]s --out %[4]s
 Right after the release, with the same contract:
-  seo-guard check --config %[1]s --baseline %[5]s --max-age 720h --candidate %[2]s%[3]s --out %[6]s
+  %[7]s check --config %[1]s --baseline %[5]s --max-age 720h --candidate %[2]s%[3]s --out %[6]s
 `, quoted(config), d.Plan.Policy.PublicOrigin, limit, quoted(filepath.Join(dir, "before")),
-		quoted(filepath.Join(dir, "before", "baseline.json")), quoted(filepath.Join(dir, "after")))
+		quoted(filepath.Join(dir, "before", "baseline.json")), quoted(filepath.Join(dir, "after")), program)
 	return 0, nil
 }
 
@@ -106,7 +112,7 @@ func list(title string, items []guard.Finding) {
 	fmt.Println(title)
 	for i, item := range items {
 		if i == 10 {
-			fmt.Printf("  …and %d more\n", len(items)-i)
+			fmt.Printf("  and %d more\n", len(items)-i)
 			return
 		}
 		fmt.Printf("  %s  %s\n", item.Path, item.Reason)

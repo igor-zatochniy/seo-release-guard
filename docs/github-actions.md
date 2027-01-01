@@ -2,11 +2,11 @@
 
 The verification workflow in this project tests the checker against synthetic pages. The separate storefront workflow is designed for a shop pipeline. It needs the shop's actual deployment IDs, origins and reviewed policy.
 
-## Using main after 1.0.6
+## Upgrading to 1.1.0
 
 `--staging-closed` is for manual checks of a closed preview. The composite action does not offer it, and a closed preview never counts as a verified build. Let the pipeline reach an open, production-like preview instead.
 
-Update the CLI and `e2e/variants.cjs` together. Capture a fresh baseline and candidate with `check`. Earlier snapshots cannot establish which document supplied the visible SKU or preserve all URL and product evidence. Replaying those snapshots with this build returns exit 3. Keep their original CLI for historical comparisons.
+Update the CLI and `e2e/variants.cjs` together. Capture a fresh baseline and candidate with `check`. Snapshots from 1.0.6 and earlier cannot establish which document supplied the visible SKU or preserve all URL and product evidence. Replaying them with 1.1.0 returns exit 3. Keep their original CLI for historical comparisons.
 
 If the storefront replaces the page with JavaScript, send the configured build header on each main document response through SKU selection. Check the final HTTP status even when the page restores the original address.
 

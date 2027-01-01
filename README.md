@@ -10,15 +10,13 @@ A product team needs to fix eight variant canonicals. Seven now point at the rig
 
 ![A blocked release with seven fixes and one remaining variant](docs/report.png)
 
-[Download v1.0.6](https://github.com/igor-zatochniy/seo-release-guard/releases/tag/v1.0.6) · [Watch the demo](docs/releases/v1.0.6/demo.gif) · [Run it locally](#run-the-demo) · [Write a policy](docs/policy.md) · [Protect a deployment](docs/github-actions.md) · [Design and tests](docs/design.md)
+[Download](https://github.com/igor-zatochniy/seo-release-guard/releases/latest) · [Start with a new site](#start-with-a-new-site) · [Watch the demo](docs/releases/v1.0.6/demo.gif) · [Run it locally](#run-the-demo) · [Write a policy](docs/policy.md) · [Protect a deployment](docs/github-actions.md) · [Design and tests](docs/design.md)
 
-**Upgrading to v1.0.6?** Update the browser adapter, capture fresh snapshots and review existing waivers. See the [upgrade notes](docs/github-actions.md#upgrading-to-106).
-
-New in `main`: [a contract from one command and checks of closed staging](#start-with-a-new-site). Building from `main`? [Check the development upgrade notes](docs/github-actions.md#using-main-after-106) before reusing a saved baseline.
+**New in v1.1.0:** [a contract from one command and checks of closed staging](#start-with-a-new-site). Upgrading? Update the browser adapter and capture fresh snapshots. See the [upgrade notes](docs/github-actions.md#upgrading-to-110).
 
 ## Run the demo
 
-On Windows x64, download [`seo-guard.exe`](https://github.com/igor-zatochniy/seo-release-guard/releases/download/v1.0.6/seo-guard.exe) and double-click it to run the built-in example. When Windows provides a separate interactive console, Guard opens an animated offline report in your default HTML viewer. The example uses two temporary loopback servers and saves reports under `%TEMP%\seo-guard-demo-*`. From a terminal, run `.\seo-guard.exe --help` for commands. The report respects reduced-motion preferences.
+On Windows x64, download [`seo-guard.exe`](https://github.com/igor-zatochniy/seo-release-guard/releases/latest/download/seo-guard.exe) and double-click it to run the built-in example. When Windows provides a separate interactive console, Guard opens an animated offline report in your default HTML viewer. The example uses two temporary loopback servers and saves reports under `%TEMP%\seo-guard-demo-*`. From a terminal, run `.\seo-guard.exe --help` for commands. The report respects reduced-motion preferences.
 
 Use Go 1.26 or later. The demo starts two temporary storefronts on loopback and uses an embedded inventory. No credentials, database or external shop required.
 
@@ -63,7 +61,7 @@ The scanner requests a reviewed inventory. Removing a variant from sitemap and n
 
 ## Start with a new site
 
-`init` reads the sitemap and the live pages, then writes the policy and the catalog for you. Both commands below are in `main` and will ship in the next release, so [build from source](#run-the-demo) to use them now.
+`init` reads the sitemap and the live pages, then writes the policy and the catalog for you. On Windows, replace `./seo-guard` with `.\seo-guard.exe`.
 
 ```sh
 ./seo-guard init --production https://shop.example --config client/guard.yaml
@@ -84,6 +82,8 @@ After the release, compare the public site with the snapshot of the old one:
 ./seo-guard check --config client/guard.yaml --baseline client/before/baseline.json \
   --max-age 720h --candidate https://shop.example --out client/after
 ```
+
+![Thirteen blockers found on a staging site that robots.txt closes](docs/releases/v1.1.0/staging.png)
 
 [How closed staging is judged](docs/policy.md#closed-staging)
 
