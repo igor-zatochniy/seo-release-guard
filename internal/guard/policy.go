@@ -75,12 +75,12 @@ type Plan struct {
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
-// Older snapshots lack exact page markers, HTML head boundaries,
-// JSON-LD failure identities and browser redirect build verification.
+// Earlier snapshots identify some conflicting or invalid alternates
+// only by catalog ID. Recollect URLs before comparing their evidence.
 func (p *Plan) refreshHash() {
 	p.Hash = ""
 	data, _ := json.Marshal(p)
-	p.Hash = digest(append([]byte("guard-evidence-v6\n"), data...))
+	p.Hash = digest(append([]byte("guard-evidence-v7\n"), data...))
 }
 func boundedRead(r io.Reader, size int64) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, size+1))
@@ -158,8 +158,9 @@ func Origin(s string) (string, error) {
 	return u.Scheme + "://" + host, nil
 }
 
-// Escape non-ASCII bytes before parsing. Otherwise net/url can drop RawPath
-// when a literal Unicode segment and an escaped separator occur together.
+// Escape non-ASCII bytes and unsafe path punctuation before parsing.
+// Otherwise net/url can drop RawPath and decode an escaped separator
+// when it has to escape another character in the same path.
 // Normalize the hex case of path escapes without decoding delimiters.
 // Preserve query order and original query escapes.
 func wireURL(s string) string {
@@ -180,7 +181,7 @@ func wireURL(s string) string {
 				}
 			}
 			i += 2
-		case s[i] >= 0x80:
+		case s[i] >= 0x80 || inPath && strings.IndexByte("\"<>^`{|}", s[i]) >= 0:
 			b.WriteString(s[start:i])
 			b.WriteByte('%')
 			b.WriteByte(hex[s[i]>>4])
@@ -248,11 +249,13 @@ func compile(p Policy, inv []byte) (*Plan, error) {
 	if p.BuildHeader != "" && !headerName.MatchString(p.BuildHeader) {
 		return nil, errors.New("invalid build_header")
 	}
+	sitemaps := make(map[string]bool)
 	for i, v := range p.Sitemaps {
 		v = wireURL(v)
-		if !validPath(v) {
-			return nil, errors.New("invalid sitemap path")
+		if !validPath(v) || sitemaps[v] {
+			return nil, errors.New("invalid or duplicate sitemap path")
 		}
+		sitemaps[v] = true
 		p.Sitemaps[i] = v
 	}
 	plan := &Plan{ByID: map[string]Case{}, ByPath: map[string]Case{}, Groups: map[string]map[string]string{}, Matches: map[string][]string{}}
@@ -421,8 +424,13 @@ func (plan *Plan) compileRules(p *Policy, counts map[string]int) error {
 				return errors.New("more than 1M checks")
 			}
 		}
-		if len(plan.Matches[r.ID]) < max(1, r.MinMatches) {
+		matched := len(plan.Matches[r.ID])
+		if matched < max(1, r.MinMatches) {
 			return fmt.Errorf("%s: insufficient matching cases", r.ID)
+		}
+		// Under OR the percentage can still trigger on a smaller sample.
+		if t := r.Threshold; t != nil && t.Operator == "and" && t.Count > matched && r.Severity == "critical" && r.Mode != "observe" {
+			return fmt.Errorf("%s: threshold count %d exceeds %d matched cases", r.ID, t.Count, matched)
 		}
 	}
 	for _, c := range plan.Cases {
@@ -442,7 +450,8 @@ func (plan *Plan) compileRules(p *Policy, counts map[string]int) error {
 	}
 	for _, x := range p.Exceptions {
 		_, err := time.Parse(Day, x.Until)
-		if err != nil || x.Reason == "" || x.Ticket == "" || x.Owner == "" || x.Actual == "" || !slices.Contains(plan.Matches[x.Rule], x.Case) {
+		if err != nil || strings.TrimSpace(x.Reason) == "" || strings.TrimSpace(x.Ticket) == "" ||
+			strings.TrimSpace(x.Owner) == "" || strings.TrimSpace(x.Actual) == "" || !slices.Contains(plan.Matches[x.Rule], x.Case) {
 			return errors.New("exception requires matched rule + case, actual, owner, ticket, reason and YYYY-MM-DD expiry")
 		}
 	}

@@ -175,13 +175,15 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 		// outgoing links and their returns so a changed failure cannot be
 		// mistaken for an unchanged one, including under a waiver.
 		failure := func(description string) observation {
+			outgoing := make(map[string]string, len(f.Alternates))
 			returns := make(map[string]string)
 			for lang, id := range f.Alternates {
+				outgoing[lang] = p.referenceKey(id)
 				if p.ByPath[expected[lang]].ID == id {
-					returns[lang] = s.Pages[id].Alternates[c.Locale]
+					returns[lang] = p.referenceKey(s.Pages[id].Alternates[c.Locale])
 				}
 			}
-			edges := []any{f.Alternates, returns}
+			edges := []any{outgoing, returns}
 			if f.InvalidLangHash != "" {
 				edges = append(edges, f.InvalidLangHash)
 			}
@@ -273,6 +275,10 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 			}
 			if r.Check == "sitemap" && base.Sitemap.Unavailable {
 				before = unknown("production sitemap unavailable")
+			} else if r.Check == "sitemap" && r.Expect == "clean" && !base.Sitemap.Complete {
+				// A known SKU in a partial scan does not establish the full
+				// baseline, even when every fetched file responded.
+				before = unknown("incomplete production sitemap")
 			}
 			row := Row{Rule: r.ID, Case: id, URL: p.Display(c.Path), Role: c.Role, Check: r.Check, Severity: r.Severity, Mode: r.Mode, Expected: p.expected(r, c), Before: before.actual, Actual: after.actual, State: after.state, Decision: "pass", Change: "stable"}
 			blocking := r.Mode != "observe" && r.Severity == "critical"

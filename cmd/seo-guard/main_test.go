@@ -88,6 +88,19 @@ func TestLiveCheckAndReplay(t *testing.T) {
 	base, cand := filepath.Join(dir, "baseline.json"), filepath.Join(dir, "candidate.json")
 	check(0, "explain", "--case", "sencha-uk-S100", "--result", filepath.Join(dir, "result.json"))
 	check(0, "replay", "--config", config, "--baseline", base, "--snapshot", cand, "--out", filepath.Join(dir, "replayed"))
+	for _, tc := range []struct {
+		production, candidate string
+		code                  int
+	}{
+		{"live", "release", 0},
+		{"other", "release", 3},
+		{"live", "other", 3},
+		{"release", "live", 3},
+	} {
+		check(tc.code, "replay", "--config", config, "--baseline", base, "--snapshot", cand,
+			"--baseline-build", tc.production, "--build", tc.candidate,
+			"--out", filepath.Join(dir, tc.production+"-"+tc.candidate))
+	}
 	check(0, "check", "--local", "--config", config, "--baseline", base, "--candidate", b.URL, "--build", "release", "--out", filepath.Join(dir, "from-base"), "--rps", "500")
 	check(3, "check", "--local", "--config", config, "--baseline", base, "--candidate", b.URL, "--build", "release", "--baseline-build", "different")
 	check(3, "check", "--config", config, "--production", a.URL, "--candidate", a.URL)

@@ -4,7 +4,9 @@ The verification workflow in this project tests the checker against synthetic pa
 
 ## Using main after 1.0.5
 
-Update the CLI and `e2e/variants.cjs` together. Run a fresh comparison against both origins before using a saved baseline. The new plan digest rejects snapshots from 1.0.5 and earlier with exit code 3. Keep the corresponding release binary for historical replays.
+Update the CLI and `e2e/variants.cjs` together. Run a fresh comparison against both origins before using a saved baseline. The new plan digest rejects older snapshots, including those from the previous development build, with exit code 3. Keep the matching binary for historical replays.
+
+Revalidate sampled policies before deployment. A blocking `and` threshold must be reachable with the selected cases. List each normalized sitemap root once. Review existing canonical and hreflang exceptions against the new report, since the evidence now tracks target URLs across catalog edits.
 
 When `build_header` is configured, every redirect in a browser navigation must carry the expected build ID. A missing or conflicting value invalidates that build, even if the landing page restores the requested URL and displays the correct SKU. Check the deployment header on redirect responses as well as final pages.
 

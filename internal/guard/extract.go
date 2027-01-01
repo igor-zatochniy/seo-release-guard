@@ -190,6 +190,24 @@ func (p *Plan) target(ref string) string {
 	}
 	return ref
 }
+
+// A listed ID can point to a new URL after an inventory edit. Bind only
+// the affected links to their exact paths. Unlisted refs are already opaque.
+func (p *Plan) referenceKey(ref string) string {
+	if c, ok := p.ByID[ref]; ok {
+		return digest([]byte(c.Path))
+	}
+	return ref
+}
+
+func (p *Plan) referenceKeys(refs []string) []string {
+	keys := slices.Clone(refs)
+	for i, ref := range keys {
+		keys[i] = p.referenceKey(ref)
+	}
+	return keys
+}
+
 func directives(v string, header bool) bool {
 	applies := true
 	for _, piece := range strings.Split(strings.ToLower(v), ",") {
@@ -364,7 +382,8 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 					if invalidLang == nil {
 						invalidLang = make(map[string]bool)
 					}
-					key := digest([]byte(lang + "\x00" + p.ref(base, a["href"], true)))
+					ref := p.ref(base, a["href"], true)
+					key := digest([]byte(lang + "\x00" + p.referenceKey(ref)))
 					if !invalidLang[key] && len(invalidLang) >= 128 {
 						f.LangProblem = "limit"
 						continue
@@ -411,9 +430,8 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 	}
 	f.HTML = true
 	for lang, targets := range conflicts {
-		targets = append(targets, f.Alternates[lang])
+		targets = p.referenceKeys(append(targets, f.Alternates[lang]))
 		slices.Sort(targets)
-		// Only IDs and redacted references can reach this set.
 		data, _ := json.Marshal(slices.Compact(targets))
 		f.Alternates[lang] = conflictingAlternate + digest(data)[:24] + "]"
 	}
@@ -449,7 +467,7 @@ func (p *Plan) canon(f Facts, c Case) (state, actual string) {
 			exactPath = p.ByID[f.Canonical[0]].Path
 		}
 		if len(f.Canonical) > 1 || len(f.Header) > 0 || exactPath != "" && actual != exactPath {
-			data, _ := json.Marshal([]any{f.Canonical, f.Header, exactPath})
+			data, _ := json.Marshal([2][]string{p.referenceKeys(f.Canonical), p.referenceKeys(f.Header)})
 			actual += " [evidence " + digest(data)[:24] + "]"
 		}
 	}()

@@ -28,7 +28,7 @@ tea-S50,variant,/tea/?sku=S50,200,tea,,en,,tea,S50,,,
 
 The parent must have status 200, the same product and locale, and no parent of its own. A parent canonical rule requires self, indexing and robots expectations on the target. Each case requires a critical HTTP rule in require mode without aggregation. Every inventory path must be unique and start with one slash. Keep the exact order of query parameters. The loader rejects fragments, duplicate query keys and empty values. The SKU column matches one `sku` value. Public path segments and valid SKU identifiers are visible in reports. Never put sensitive information in them.
 
-Inventory paths, path prefixes, links and sitemap locations share one URL representation. Literal UTF-8 path bytes and their percent escapes compare equally, including lowercase hex digits. Encoded separators stay encoded. Two rows for the same normalized URL are rejected. Keep query escaping and parameter order consistent.
+Inventory paths, path prefixes, links and sitemap locations share one URL representation. Literal UTF-8 path bytes and their percent escapes compare equally, including lowercase hex digits. The same applies to characters the HTTP client escapes in a path, such as braces and vertical bars. For example, `/p{x}` and `/p%7Bx%7D` identify one request. Encoded separators stay encoded. Two rows for the same normalized URL are rejected. Keep query escaping and parameter order consistent.
 
 Use the stable case ID for references. `redirect` is the target case ID for a 301, 302, 303, 307 or 308. Targets must be listed direct 200s. Retired pages may expect 404 or 410. `group` joins language alternatives for a product or page. `locale` uses language or language-region codes, e.g. `uk` or `uk-UA`. A nonempty `marker` requires a marker rule and an exact `data-seo-page` value. This helps distinguish a storefront from a login or fallback page.
 
@@ -49,7 +49,7 @@ Use the stable case ID for references. `redirect` is the target case ID for a 30
 | marker | present | Require the case-specific page marker |
 | variant_ui | selected | Match an exact browser SKU, decimal price string and three-character currency |
 
-Set `sitemaps: [/sitemap.xml]` when using sitemap rules. For a global `clean` check select one stable control URL so the report contains a single result. If your catalog intentionally publishes SKU pages, use explicit membership rules instead of the global SKU prohibition.
+Set `sitemaps: [/sitemap.xml]` when using sitemap rules. Each normalized root path must be unique. For a global `clean` check select one stable control URL so the report contains a single result. A mandatory `clean` check requires complete coverage in both environments. For example, if production lists a SKU and its index contains a cycle, the candidate cannot establish a fix until the baseline is complete. If your catalog intentionally publishes SKU pages, use explicit membership rules instead of the global SKU prohibition.
 
 Declare `xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"` on the sitemap or index root, or use an equivalent namespace prefix. Each entry requires a single `loc` containing text or CDATA. The scanner validates the complete entry before recording membership or queuing a child sitemap. It rejects unexpected container text, unknown core fields and nested elements in scalar fields. Namespaced extensions such as image metadata are allowed. These structural checks do not validate every optional field against an XSD.
 
@@ -71,7 +71,7 @@ All critical checks need usable evidence from both environments. An inaccessible
 - `severity: critical` is the default. `warning` is advisory. Use `on_unknown: stop` for mandatory evidence. Advisory checks can use `report`.
 - Confirmed blockers take priority over incomplete evidence. An invalid build identity takes priority over both. Dependent HTML checks are skipped while the HTTP failure blocks deployment. If the HTTP failure is waived, each required HTML check still needs evidence. For example, an exception for a 404 cannot prove that the page has the expected canonical.
 
-Aggregate a batch of confirmed failures by adding `threshold: {count: 5, percent: 2, operator: and}` to a rule. Percent is a whole number from 1 to 100. Use `or` to trigger on either boundary. The denominator is the original matched count. Mandatory unknowns still withhold approval.
+Aggregate a batch of confirmed failures by adding `threshold: {count: 5, percent: 2, operator: and}` to a rule. Percent is a whole number from 1 to 100. A blocking `and` rule with a count of five must match at least five cases after sampling and dependency expansion. Use `or` to trigger on either boundary, even if the sample can only reach the percentage. The denominator is the original matched count. Mandatory unknowns still withhold approval.
 
 Canonical comparisons include every observed HTML and HTTP target in order. A changed second target or a changed external path counts as a regression. A top-level SVG or MathML element ends the HTML head, so canonical and alternate links after it do not count as head metadata. The same applies to a non-breaking space in head text. Only HTML whitespace separates `rel` tokens. Content inside a template stays isolated. Page markers match the decoded `data-seo-page` value exactly, including any surrounding spaces.
 
@@ -85,7 +85,7 @@ Reports use opaque identifiers for unlisted targets and include an evidence suff
 - `product` compares the mismatched main product ID, SKU, group ID or variant SKUs. Unrelated name and price changes in valid markup do not create a new identity failure. If any scripts contain malformed JSON, the evidence also tracks their contents and counts through a digest. Reordering scripts preserves the evidence. Removing the main product while leaving a broken script in place counts as a regression.
 - `hreflang` checks each expected return link even when the other page is outside the rule selector. Conflicting targets for the same return language fail in either order. Repeating an identical target is allowed. Changes to invalid language codes or their destinations also change the evidence. The report retains only a digest of these invalid pairs.
 
-A waiver matches a single rule, case and exact observed string. It cannot turn unknown evidence or a mismatched build into a pass. The end date is inclusive in UTC. Review the ticket, owner, reason and actual evidence in the policy before approval.
+A waiver matches a single rule, case and exact observed string. The ticket, owner, reason and observed value must each contain a non-whitespace character. Changing an observed canonical or alternate URL changes the evidence even if its catalog ID stays the same. Unrelated catalog edits leave the waiver intact. A waiver cannot turn unknown evidence or a mismatched build into a pass. The end date is inclusive in UTC.
 
 ```yaml
 exceptions:
@@ -115,4 +115,5 @@ sampling:
 - Optional `SEO_GUARD_PRODUCTION_AUTH` and `SEO_GUARD_CANDIDATE_AUTH` contain the complete Authorization header value for their own HTTPS origin. Never pass credentials to an origin supplied by PR code. These headers are not forwarded to the browser.
 - `--ambiguous-headers` treats candidate X-Robots-Tag noindex as unattributed when an edge may have injected it. A confirmed HTML noindex is still evaluated. Use a production-equivalent endpoint for release approval.
 - For a trusted saved baseline, replace `--production URL` with `--baseline FILE --max-age 6h`. Supply `--baseline-build` to require a particular release. Never take approved snapshots from untrusted branches.
+- Offline `replay` accepts optional `--baseline-build` and `--build` IDs for the production and candidate snapshots respectively. A mismatch returns exit 3. Matching IDs still produce a diagnostic report only.
 - The CLI permits an omitted build header for local diagnostics if no build IDs are supplied. The release action requires build IDs. Configure the response header at a trusted deployment layer.

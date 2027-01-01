@@ -208,6 +208,12 @@ func run(ctx context.Context, args []string) (int, error) {
 		if err = guard.ReadJSON(*snapshot, &b); err != nil {
 			return 3, err
 		}
+		if *prev != "" && a.Build != *prev {
+			return 3, errors.New("baseline snapshot does not match --baseline-build")
+		}
+		if *build != "" && b.Build != *build {
+			return 3, errors.New("candidate snapshot does not match --build")
+		}
 		now, err = time.Parse(time.RFC3339, b.Time)
 		if err != nil {
 			return 3, err
