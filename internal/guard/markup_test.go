@@ -47,6 +47,63 @@ func TestHeadTextAndRelationTokens(t *testing.T) {
 	}
 }
 
+func TestURLAttributeWhitespace(t *testing.T) {
+	p := singlePage(t, "/", "  - {id: CAN, check: canonical, expect: self}\n  - {id: LINKS, check: links, expect: no_sku}\n")
+	page := func(href, links string) Snapshot {
+		tags := `<link rel="canonical alternate" hreflang="uk" href="` + href + `">` + links
+		return parsedSnapshot(t, p, map[string]string{"p": tags})
+	}
+	const home = "https://shop.example/"
+	base := page(home, "")
+	for _, tc := range []struct {
+		href string
+		ok   bool
+	}{
+		{" \t" + home + "\r\n", true},
+		{"&nbsp;" + home, false}, {home + "&#x2003;", false},
+		{"&#x2003;" + home, false}, {home + "&nbsp;", false},
+	} {
+		s := page(tc.href, "")
+		result := p.Evaluate(base, s, time.Now())
+		if (result.Code == 0) != tc.ok || (s.Pages["p"].Alternates["uk"] == "p") != tc.ok {
+			t.Errorf("href %q: %+v", tc.href, result.Rows[1])
+		}
+	}
+	for _, tc := range []struct {
+		tags  string
+		count int
+	}{
+		{`<a href="&nbsp;https://other.example/?sku=A">A</a>`, 1},
+		{`<area href="&#x2003;https://other.example/?sku=A">`, 1},
+		{`<base href="&nbsp;https://other.example/"><a href="?sku=A">A</a>`, 1},
+		{`<a href=" https://other.example/?sku=A ">A</a>`, 0},
+		{`<base href=" https://other.example/ "><a href="?sku=A">A</a>`, 0},
+	} {
+		if got := page(home, tc.tags).Pages["p"].Links; got != tc.count {
+			t.Errorf("%s: got %d SKU links, want %d", tc.tags, got, tc.count)
+		}
+	}
+}
+
+func TestEmptyProductScript(t *testing.T) {
+	p := singlePage(t, "/item/", "  - {id: PRODUCT, check: product, expect: main, mode: no_regression}\n")
+	const open = `<script type="application/ld+json">`
+	const empty = open + "</script>"
+	const good = open + `{"@type":"Product","productID":"p1"}</script>`
+	page := func(tags string) Snapshot {
+		return parsedSnapshot(t, p, map[string]string{"p": tags})
+	}
+	for _, tags := range []string{empty + good, good + empty, empty + good + empty} {
+		if r := p.Evaluate(page(good), page(tags), time.Now()); r.Code != 1 || r.Regressions != 1 {
+			t.Errorf("empty data block ignored: %+v", r.Rows[1])
+		}
+	}
+	checkException(t, p, page(good+empty), page(empty+good), page(good+empty+empty))
+	if r := p.Evaluate(page(good), page(good+"<script></script><template>"+empty+"</template>"), time.Now()); r.Code != 0 {
+		t.Fatal(r.Summary())
+	}
+}
+
 func TestPageMarkerIsExact(t *testing.T) {
 	csv := CSVHeader + "\np,page,/,200,,,,,,,,,catalog\n"
 	p, err := Parse([]byte(auditPolicy+"  - {id: MARK, check: marker, expect: present}\n"), []byte(csv))

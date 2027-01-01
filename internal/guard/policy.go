@@ -23,7 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const Version = "1.0.6"
+const Version = "1.0.7-dev"
 const Day = "2006-01-02"
 
 var ident = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$`)
@@ -75,12 +75,12 @@ type Plan struct {
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
-// Earlier snapshots identify some conflicting or invalid alternates
-// only by catalog ID. Recollect URLs before comparing their evidence.
+// Older snapshots can lose URL characters, contradictory product links
+// and build changes during browser navigation. Recollect both sides.
 func (p *Plan) refreshHash() {
 	p.Hash = ""
 	data, _ := json.Marshal(p)
-	p.Hash = digest(append([]byte("guard-evidence-v7\n"), data...))
+	p.Hash = digest(append([]byte("guard-evidence-v8\n"), data...))
 }
 func boundedRead(r io.Reader, size int64) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, size+1))
@@ -381,6 +381,9 @@ func (plan *Plan) compileRules(p *Policy, counts map[string]int) error {
 			}
 		}
 		_, exists := plan.Matches[r.ID]
+		if r.Mode == "observe" && r.OnUnknown == "stop" {
+			return fmt.Errorf("%s: observe cannot stop on unknown evidence, use severity warning with require or no_regression", r.ID)
+		}
 		if exists || !ident.MatchString(r.ID) || !slices.Contains(checks[r.Check], r.Expect) ||
 			!slices.Contains([]string{"require", "no_regression", "observe"}, r.Mode) ||
 			!slices.Contains([]string{"critical", "warning"}, r.Severity) || !slices.Contains([]string{"stop", "report"}, r.OnUnknown) ||

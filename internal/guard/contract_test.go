@@ -71,6 +71,44 @@ func TestWaiverAfterCatalogChange(t *testing.T) {
 	}
 }
 
+func TestWarningWithMandatoryEvidence(t *testing.T) {
+	const rule = "  - {id: PRODUCT, check: product, expect: main, severity: warning"
+	const good = `<script type="application/ld+json">{"@type":"Product","productID":"p1"}</script>`
+	const partial = `<script type="application/ld+json">{"@type":"Product"}</script>`
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		fields string
+		code   int
+	}{
+		{"", 0}, {", on_unknown: report", 0}, {", mode: observe", 0},
+		{", on_unknown: stop", 2}, {", mode: no_regression, on_unknown: stop", 2},
+	} {
+		p := singlePage(t, "/", rule+tc.fields+"}\n")
+		page := func(tags string) Snapshot {
+			return parsedSnapshot(t, p, map[string]string{"p": tags})
+		}
+		base, unknown := page(good), page(partial)
+		for _, pair := range [][2]Snapshot{{base, unknown}, {unknown, base}, {unknown, unknown}} {
+			if r := p.Evaluate(pair[0], pair[1], now); r.Code != tc.code {
+				t.Errorf("%s: got %d, want %d: %+v", tc.fields, r.Code, tc.code, r.Rows[1])
+			}
+		}
+		if r := p.Evaluate(base, page(""), now); r.Code != 0 || r.Warnings != 1 {
+			t.Errorf("known violation should remain advisory: %s", r.Summary())
+		}
+		p.Policy.Exceptions = []Exception{{Rule: "HTTP", Case: "p", Actual: "404", Until: "2099-01-01"}}
+		gone := page("")
+		gone.Pages["p"] = Facts{Status: 404}
+		if r := p.Evaluate(base, gone, now); r.Code != tc.code {
+			t.Errorf("waived dependency, %s: %s", tc.fields, r.Summary())
+		}
+	}
+	csv := CSVHeader + "\np,parent,/,200,,,,,p1,,,,\n"
+	if _, err := Parse([]byte(auditPolicy+rule+", mode: observe, on_unknown: stop}\n"), []byte(csv)); err == nil {
+		t.Fatal("accepted conflicting observe and stop settings")
+	}
+}
+
 func TestReachablePolicyThreshold(t *testing.T) {
 	csv := CSVHeader + "\np,parent,/p/,200,,,,,,,,,\nq,parent,/q/,200,,,,,,,,,\n"
 	policy := strings.Replace(auditPolicy, "cases: 1", "cases: 2", 1)

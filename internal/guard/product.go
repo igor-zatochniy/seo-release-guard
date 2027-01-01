@@ -170,6 +170,15 @@ func (g productGraph) pageMatches(v any) bool {
 	return id == g.page.String() || strings.HasPrefix(id, g.page.String()+"#")
 }
 
+func (g productGraph) pointsToPage(refs any) bool {
+	for _, ref := range values(refs) {
+		if g.pageMatches(ref) {
+			return true
+		}
+	}
+	return false
+}
+
 func productKey(field string, value any) string {
 	data, _ := json.Marshal([2]any{field, value})
 	return digest(data)
@@ -253,7 +262,25 @@ func (s productScan) mainProduct(c Case) (string, string) {
 	// before matching so the order of JSON-LD scripts cannot change a pass.
 	var explicit []map[string]any
 	secondary := map[string]bool{}
+	seenItems := map[string]bool{}
 	for _, n := range s.nodes {
+		if typed(n, "ItemList") {
+			// A list position may wrap the product reference in an
+			// untyped item object. Follow each named wrapper only once.
+			for _, ref := range values(n["itemListElement"]) {
+				if id := g.id(ref); id != "" {
+					if seenItems[id] {
+						continue
+					}
+					seenItems[id] = true
+				}
+				for _, item := range values(g.resolve(ref)["item"]) {
+					if id := g.id(item); id != "" {
+						secondary[id] = true
+					}
+				}
+			}
+		}
 		if typed(n, "ItemList") || typed(n, "ListItem") || typed(n, "ProductGroup") || typed(n, "Product") {
 			for _, key := range []string{"itemListElement", "item", "hasVariant", "isRelatedTo", "isSimilarTo"} {
 				for _, ref := range values(n[key]) {
@@ -279,11 +306,8 @@ func (s productScan) mainProduct(c Case) (string, string) {
 	var fallback []map[string]any
 	for _, n := range s.roots {
 		if typed(n, "Product") || typed(n, "ProductGroup") {
-			for _, ref := range values(n["mainEntityOfPage"]) {
-				if g.pageMatches(ref) {
-					explicit = append(explicit, n)
-					break
-				}
+			if g.pointsToPage(n["mainEntityOfPage"]) {
+				explicit = append(explicit, n)
 			}
 			if n["mainEntityOfPage"] == nil && !secondary[g.id(n)] {
 				fallback = append(fallback, n)
@@ -302,6 +326,11 @@ func (s productScan) mainProduct(c Case) (string, string) {
 		if g.id(first) == "" || g.id(first) != g.id(other) {
 			return "unknown", ""
 		}
+	}
+	// A forward selection and its inverse must agree. An entity can
+	// describe multiple pages, provided one of them is the current page.
+	if refs := first["mainEntityOfPage"]; refs != nil && !g.pointsToPage(refs) {
+		return "unknown", ""
 	}
 	return g.match(first, c)
 }

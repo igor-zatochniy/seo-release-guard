@@ -19,6 +19,11 @@ async function storefront(build,price,wrongBuild,redirect) {
       res.end('User-agent: *\nAllow: /\n');
       return;
     }
+    if(browser && redirect?.startsWith('client-') && req.url!=='/landing') {
+      res.setHeader('Content-Type','text/html; charset=utf-8');
+      res.end('<html><body><script>setTimeout(()=>location.replace("/landing"),100)</script></body></html>');
+      return;
+    }
     if(browser && redirect && req.url!=='/landing') {
       const first = req.url==='/v?sku=ABC';
       if(first && redirect==='missing') res.removeHeader('X-Build');
@@ -28,9 +33,13 @@ async function storefront(build,price,wrongBuild,redirect) {
       return;
     }
     res.setHeader('Content-Type','text/html; charset=utf-8');
+    if(browser && redirect==='client-mixed') res.setHeader('X-Build','other');
+    if(browser && redirect==='client-missing') res.removeHeader('X-Build');
+    if(browser && redirect==='client-error') res.statusCode=503;
     // A storefront can restore the requested URL after navigation. The
     // final DOM and address alone cannot prove that every hop matched.
-    const restore = browser && redirect ? '<script>history.replaceState(null,"","/v?sku=ABC")</script>' : '';
+    const restored = redirect==='client-wrong-url' ? '/v?sku=OTHER' : '/v?sku=ABC';
+    const restore = browser && redirect ? '<script>history.replaceState(null,"","'+restored+'")</script>' : '';
     res.end('<html><body>'+restore+'<div data-selected-sku="ABC" data-price="'+price+
       '" data-currency="USD">ABC</div></body></html>');
   });
@@ -46,14 +55,14 @@ module.exports = async function verifyBrowserEvidence(exe,root) {
   const read = (dir,name) => JSON.parse(fs.readFileSync(path.join(dir,name+'.json'),'utf8'));
   const dir = path.join(root,'browser-evidence');
   fs.mkdirSync(dir,{recursive:true});
-  fs.writeFileSync(path.join(dir,'catalog.csv'),
-    'id,role,path,status,parent,redirect,locale,group,product,sku,price,currency,marker\n'+
-    'p,variant,/v?sku=ABC,200,,,,,product,ABC,12.00,USD,\n');
   const live = await storefront('live','13.00',false);
-  async function run(name,price,expected,{waiver,wrongBuild=false,redirect}={}) {
+  async function run(name,price,expected,{waiver,wrongBuild=false,redirect,url='/v?sku=ABC'}={}) {
     const out = path.join(dir,name);
     const config = path.join(dir,name+'.yaml');
-    const yaml = ['version: 1','profile: browser-evidence','inventory: catalog.csv',
+    fs.writeFileSync(path.join(dir,name+'.csv'),
+      'id,role,path,status,parent,redirect,locale,group,product,sku,price,currency,marker\n'+
+      'p,variant,'+url+',200,,,,,product,ABC,12.00,USD,\n');
+    const yaml = ['version: 1','profile: browser-evidence','inventory: '+name+'.csv',
       'required_cases: 1','public_origin: https://shop.example','build_header: X-Build',
       'rules:','  - {id: HTTP, check: http}',
       '  - {id: PRICE, check: variant_ui, expect: selected, mode: no_regression}'];
@@ -100,6 +109,14 @@ module.exports = async function verifyBrowserEvidence(exe,root) {
     await run('verified-redirects','12.00',0,{redirect:'verified'});
     await run('missing-redirect-build','12.00',3,{redirect:'missing'});
     await run('mixed-redirect-build','12.00',3,{redirect:'mixed'});
-    console.log('Browser prices, scoped waivers and conflicting build headers · OK');
+    await run('client-verified','12.00',0,{redirect:'client-verified'});
+    await run('client-mixed','12.00',3,{redirect:'client-mixed'});
+    await run('client-missing','12.00',3,{redirect:'client-missing'});
+    await run('client-error','12.00',2,{redirect:'client-error'});
+    const wrong = await run('client-wrong-url','12.00',1,{redirect:'client-wrong-url'});
+    assert.match(wrong.Actual,/^wrong URL /);
+    const quote = await run('browser-escaping','12.00',0,{url:"/v?sku=ABC&style=men's"});
+    assert.equal(quote.Actual,'selected');
+    console.log('Browser URLs, prices, waivers and build headers across navigations · OK');
   } finally {live.close();}
 };

@@ -265,7 +265,11 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 	missingBuild := p.Policy.BuildHeader != "" && (!base.Verified || !candidate.Verified)
 	res.Verified = p.Policy.BuildHeader != "" && !missingBuild && res.BaselineReceived == res.Cases && res.Received == res.Cases
 	waivedHTTP := make(map[string]bool)
+	needsEvidence := make(map[string]bool, len(p.Policy.Rules))
 	for _, r := range p.Policy.Rules {
+		blocking := r.Mode != "observe" && r.Severity == "critical"
+		// A warning can require evidence without blocking known defects.
+		needsEvidence[r.ID] = blocking || r.Mode != "observe" && r.OnUnknown == "stop"
 		var fail, missingEvidence []int
 		for _, id := range p.Matches[r.ID] {
 			c := p.ByID[id]
@@ -281,7 +285,6 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 				before = unknown("incomplete production sitemap")
 			}
 			row := Row{Rule: r.ID, Case: id, URL: p.Display(c.Path), Role: c.Role, Check: r.Check, Severity: r.Severity, Mode: r.Mode, Expected: p.expected(r, c), Before: before.actual, Actual: after.actual, State: after.state, Decision: "pass", Change: "stable"}
-			blocking := r.Mode != "observe" && r.Severity == "critical"
 			if r.Check == "canonical" && candidate.Pages[id].HTML {
 				row.Evidence = p.canonicalEvidence(candidate, c)
 			}
@@ -360,10 +363,10 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 				}
 				row.Evidence += "Candidate sitemap scan incomplete"
 			}
-			if blocking && (before.state == "unknown" || incompleteMap) {
+			if needsEvidence[r.ID] && (before.state == "unknown" || incompleteMap) {
 				missingEvidence = append(missingEvidence, len(res.Rows))
 			}
-			if row.Decision == "unknown" && (!blocking || r.OnUnknown == "report") {
+			if row.Decision == "unknown" && !needsEvidence[r.ID] {
 				row.Decision = "warning"
 			}
 			res.Rows = append(res.Rows, row)
@@ -388,7 +391,7 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 		row := &res.Rows[i]
 		// Resolve dependencies after processing all rules. A waiver for
 		// the HTTP status cannot stand in for required HTML observations.
-		if row.Decision == "skip" && waivedHTTP[row.Case] && row.Severity == "critical" && row.Mode != "observe" {
+		if row.Decision == "skip" && waivedHTTP[row.Case] && needsEvidence[row.Rule] {
 			row.Decision = "unknown"
 			row.Change = "unverified"
 		}

@@ -85,7 +85,6 @@ func (p *Plan) Display(ref string) string {
 	return ref
 }
 func resolved(base *url.URL, s string) (*url.URL, bool) {
-	s = strings.TrimSpace(s)
 	if s == "" || strings.ContainsAny(s, "\\\r\n\t ") {
 		return nil, false
 	}
@@ -166,12 +165,15 @@ func (p *Plan) skuLinks(f *Facts, base *whatwg.Url, origin string, hrefs []strin
 // ref never rewrites an absolute preview canonical into a production URL.
 // Persist references by inventory ID so arbitrary query values cannot reach logs.
 func (p *Plan) ref(base *url.URL, s string, absolute bool) string {
+	// Unicode spaces such as U+00A0 can be part of the path or make
+	// an apparent absolute URL relative. Keep them in the evidence.
+	s = strings.Trim(s, htmlWhitespace)
 	u, ok := resolved(base, s)
 	if !ok || strings.Contains(s, "#") {
-		return "[invalid URL " + digest([]byte(strings.TrimSpace(s)))[:24] + "]"
+		return "[invalid URL " + digest([]byte(s))[:24] + "]"
 	}
 	if absolute {
-		v, _ := url.Parse(wireURL(strings.TrimSpace(s)))
+		v, _ := url.Parse(wireURL(s))
 		if !v.IsAbs() {
 			return "[relative URL " + digest([]byte(u.String()))[:24] + "]"
 		}
@@ -280,6 +282,12 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 	var navigation *whatwg.Url
 	for {
 		tt := z.Next()
+		// The tokenizer emits no TextToken for an empty data block.
+		// Count it just like a whitespace-only JSON-LD script.
+		if script && tt != html.TextToken {
+			products.collect(nil)
+			script = false
+		}
 		if tt == html.ErrorToken {
 			if z.Err() != io.EOF {
 				f.Problem = "HTML read limit"
@@ -328,9 +336,6 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 			if name == rawText {
 				rawText = ""
 			}
-			if name == "script" {
-				script = false
-			}
 			continue
 		}
 		if name == "script" || name == "style" || name == "title" || name == "noscript" || name == "noframes" {
@@ -339,7 +344,7 @@ func (p *Plan) extract(f *Facts, c Case, h http.Header, body []byte, origin stri
 		a := map[string]string{}
 		for _, v := range t.Attr {
 			if _, ok := a[v.Key]; !ok {
-				if v.Key == "data-seo-page" || v.Key == "rel" {
+				if v.Key == "data-seo-page" || v.Key == "rel" || v.Key == "href" {
 					a[v.Key] = v.Val
 				} else {
 					a[v.Key] = strings.TrimSpace(v.Val)

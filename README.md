@@ -14,6 +14,8 @@ A product team needs to fix eight variant canonicals. Seven now point at the rig
 
 **Upgrading to v1.0.6?** Update the browser adapter, capture fresh snapshots and review existing waivers. See the [upgrade notes](docs/github-actions.md#upgrading-to-106).
 
+Building from `main`? [Check the development upgrade notes](docs/github-actions.md#using-main-after-106) before reusing a saved baseline.
+
 ## Run the demo
 
 On Windows x64, download [`seo-guard.exe`](https://github.com/igor-zatochniy/seo-release-guard/releases/download/v1.0.6/seo-guard.exe) and double-click it to run the built-in example. When Windows provides a separate interactive console, Guard opens an animated offline report in your default HTML viewer. The example uses two temporary loopback servers and saves reports under `%TEMP%\seo-guard-demo-*`. From a terminal, run `.\seo-guard.exe --help` for commands. The report respects reduced-motion preferences.

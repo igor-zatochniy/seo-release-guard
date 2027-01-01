@@ -244,6 +244,9 @@ func (s *scanner) fetch(ctx context.Context, path string, size int64) response {
 	}
 }
 
+// Unicode spaces outside XML's four whitespace characters are data.
+const xmlWhitespace = " \t\r\n"
+
 // DecodeElement into a string silently ignores nested elements. A loc must
 // contain a single text value, including escaped characters or CDATA.
 func readLocation(d *xml.Decoder) (string, error) {
@@ -260,7 +263,7 @@ func readLocation(d *xml.Decoder) (string, error) {
 			}
 			text.Write(v)
 		case xml.EndElement:
-			return strings.TrimSpace(text.String()), nil
+			return strings.Trim(text.String(), xmlWhitespace), nil
 		case xml.Comment, xml.ProcInst:
 			continue
 		default:
@@ -482,7 +485,7 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) (m MapFacts) {
 				depth--
 			case xml.CharData:
 				// Only scalar fields and extension elements can contain text.
-				if depth <= 2 && len(bytes.TrimSpace(v)) > 0 {
+				if depth <= 2 && len(bytes.Trim(v, xmlWhitespace)) > 0 {
 					m.Issue = "unexpected sitemap text"
 					m.Complete = false
 					return m
