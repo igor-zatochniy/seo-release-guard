@@ -59,7 +59,8 @@ function reason() {
   }
   if (report.code === 0 && report.closed) return 'No blockers on closed staging. Repeat the check on the live site right after the release.';
   if (report.code === 1 && !report.verified) return plural(report.blockers,'critical check')+' failed. Fix the blocking checks before the release.';
-  if (!report.verified) return 'Diagnostic result only. Release approval requires two verified builds.';
+  // Without build IDs there is no approval to miss, only a comparison of two sites.
+  if (!report.verified && (report.build || report.baseline)) return 'Diagnostic result only. Release approval requires two verified builds.';
   if (report.code === 0) return 'All required checks passed.'+
     (report.fixed ? ' '+plural(report.fixed,'previous issue')+' resolved.' : '')+
     (report.warnings ? ' '+plural(report.warnings,'advisory finding')+' to review.' : '');
