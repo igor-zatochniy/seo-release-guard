@@ -55,6 +55,8 @@ time{font-size:13px;color:var(--muted);gap:9px;padding-right:20px;border-right:1
 .hero{background:radial-gradient(ellipse at 65% 90%,#222738 0%,transparent 52%),linear-gradient(112deg,#111420,#171a26 68%,#0c101d);position:relative;isolation:isolate;overflow:hidden;border-radius:18px 18px 0 0;color:white;margin:-1px -1px 0}
 .art{--fade:transparent,#000 28%;width:670px;position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:-1;mask-image:linear-gradient(90deg,var(--fade)),linear-gradient(transparent,#000 9%,#000 90%,transparent);mask-composite:intersect}
 .intro{padding:32px 38px 34px;width:69%;overflow-wrap:anywhere}
+/* Without build IDs the text is shorter than the shield. */
+.hero:not(:has(.builds)){display:grid;align-items:center;min-height:242px}
 .profile{gap:12px;color:#d9dde7;font-weight:620;text-transform:uppercase;letter-spacing:.15em;font-size:10.5px}
 .profile code{text-transform:none;font-size:12.5px;letter-spacing:0;color:#bdc3d2}
 .profile span{color:#6c7387}
@@ -82,6 +84,9 @@ em{font-style:normal;color:var(--tint)}
 .metric strong{display:block;font-size:32px;line-height:1.1;font-weight:610;letter-spacing:-.06em;margin-top:10px}
 .metric small{font-size:19px;font-weight:450;color:var(--weak);letter-spacing:-.045em}
 .section-head{margin:24px 1px 12px}
+.notes{display:flex;gap:12px;align-items:flex-start;margin-top:16px;padding:14px 22px;font-size:13.5px;color:var(--text)}
+.notes .ic{color:var(--muted);margin-top:2px}
+.notes strong{color:var(--ink);margin-right:5px}
 h2{font-size:21px;line-height:1.25;letter-spacing:-.045em;font-weight:640;display:flex;align-items:center;gap:10px}
 .number{background:var(--line);color:var(--text)}
 .panel{border-radius:16px}

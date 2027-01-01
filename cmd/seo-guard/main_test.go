@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/igor-zatochniy/seo-release-guard/examples/storefront"
 	"github.com/igor-zatochniy/seo-release-guard/internal/fixture"
@@ -112,5 +115,75 @@ func TestLiveCheckAndReplay(t *testing.T) {
 	check(3, "demo", "--scenario", "fixed", "--out", base)
 	if _, e := os.Stat(filepath.Join(dir, "blocked", "report.html")); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestInitThenCheckClosedStaging(t *testing.T) {
+	t.Setenv("SEO_GUARD_PRODUCTION_AUTH", "")
+	t.Setenv("SEO_GUARD_CANDIDATE_AUTH", "")
+	// The store answers with absolute links to its own address, like a typical CMS.
+	serve := func(robots, broken string) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			self := "http://" + r.Host
+			switch r.URL.Path {
+			case "/robots.txt":
+				fmt.Fprint(w, robots)
+			case "/sitemap.xml":
+				fmt.Fprintf(w, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>%[1]s/</loc></url><url><loc>%[1]s/tea/</loc></url></urlset>`, self)
+			case "/", "/tea/":
+				target := r.URL.Path
+				if target == broken {
+					target = "/"
+				}
+				w.Header().Set("Content-Type", "text/html")
+				fmt.Fprintf(w, `<html><head><link rel="canonical" href="%s%s"></head><body></body></html>`, self, target)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	live := serve("User-agent: *\nAllow: /\n", "")
+	dir := t.TempDir()
+	config := filepath.Join(dir, "client", "guard.yaml")
+	try := func(code int, args ...string) {
+		t.Helper()
+		rc, err := run(t.Context(), args)
+		if rc != code || code != 3 && err != nil || code == 3 && err == nil {
+			t.Fatalf("%v: got %d %v, want %d", args, rc, err, code)
+		}
+	}
+	setup := []string{"init", "--local", "--rps", "500", "--production", live.URL, "--config", config}
+	try(3, "init", "--local", "--config", config)
+	try(0, setup...)
+	try(0, "validate", "--config", config)
+	try(3, setup...)
+	try(0, append(setup, "--force")...)
+	check := func(preview *httptest.Server, out string, extra ...string) []string {
+		return append([]string{"check", "--local", "--rps", "500", "--retries", "0", "--config", config,
+			"--production", live.URL, "--candidate", preview.URL, "--out", filepath.Join(dir, out)}, extra...)
+	}
+	const closed = "User-agent: *\nDisallow: /\n"
+	good, bad := serve(closed, ""), serve(closed, "/tea/")
+	try(1, check(good, "undeclared")...)
+	try(1, check(bad, "broken", "--staging-closed")...)
+	try(0, check(good, "before", "--staging-closed")...)
+	html, err := os.ReadFile(filepath.Join(dir, "before", "report.html"))
+	if err != nil || !bytes.Contains(html, []byte("Closed staging")) {
+		t.Fatalf("report does not mention closed staging: %v", err)
+	}
+	// After the release the same contract runs on the public address, and the
+	// snapshot taken before it stands in for the old site.
+	try(0, "check", "--local", "--rps", "500", "--config", config, "--baseline", filepath.Join(dir, "before", "baseline.json"),
+		"--max-age", "720h", "--candidate", live.URL, "--out", filepath.Join(dir, "after"))
+	try(3, check(live, "public", "--staging-closed")...)
+}
+
+func TestScanTime(t *testing.T) {
+	for pages, want := range map[int]time.Duration{1: 3 * time.Minute, 200: 4 * time.Minute, 1000: 14 * time.Minute} {
+		if got := scanTime(pages, 2); got != want {
+			t.Errorf("%d pages: %s, want %s", pages, got, want)
+		}
 	}
 }

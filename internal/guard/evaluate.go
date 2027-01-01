@@ -21,11 +21,16 @@ type Result struct {
 	Verified                                                                         bool
 	BaselineVerified, CandidateVerified                                              bool
 	BaselineReceived                                                                 int
+	Deferred                                                                         int      `json:",omitempty"`
+	Notes                                                                            []string `json:",omitempty"`
 	Rows                                                                             []Row
 }
 type observation struct{ state, actual string }
 
 func unknown(s string) observation { return observation{"unknown", s} }
+
+// closed marks evidence that a declared closed preview cannot provide.
+func closed(s string) observation { return observation{"closed", s} }
 func observed(ok bool, s string) observation {
 	if ok {
 		return observation{"pass", s}
@@ -96,6 +101,9 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 		if f.Robots == "" {
 			return unknown("no robots policy")
 		}
+		if s.Closed != nil && s.Closed.Robots {
+			return closed("staging closed by robots.txt")
+		}
 		return observed(f.Robots == r.Expect, f.Robots)
 	}
 	if f.Problem != "" || f.Status == 0 {
@@ -129,6 +137,13 @@ func (p *Plan) observe(s Snapshot, r Rule, c Case) observation {
 	case "indexing":
 		if f.Index == "" {
 			return unknown("unattributed noindex header")
+		}
+		if s.Closed != nil && f.Index != "open" {
+			own := s.Closed.noindex(f.Index)
+			if own == "" {
+				return closed("staging closed by " + f.Index)
+			}
+			return observed(r.Expect == "noindex", own)
 		}
 		return observed((f.Index == "open") == (r.Expect == "open"), f.Index)
 	case "links":
@@ -263,7 +278,7 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 		}
 	}
 	missingBuild := p.Policy.BuildHeader != "" && (!base.Verified || !candidate.Verified)
-	res.Verified = p.Policy.BuildHeader != "" && !missingBuild && res.BaselineReceived == res.Cases && res.Received == res.Cases
+	res.Verified = p.Policy.BuildHeader != "" && !missingBuild && res.BaselineReceived == res.Cases && res.Received == res.Cases && candidate.Closed == nil
 	waivedHTTP := make(map[string]bool)
 	needsEvidence := make(map[string]bool, len(p.Policy.Rules))
 	for _, r := range p.Policy.Rules {
@@ -288,6 +303,9 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 			if r.Check == "canonical" && candidate.Pages[id].HTML {
 				row.Evidence = p.canonicalEvidence(candidate, c)
 			}
+			if before.state == "closed" {
+				before.state = "unknown"
+			}
 			if before.state == "unknown" || before.state == "skip" {
 				row.Change = "no baseline"
 			}
@@ -305,6 +323,9 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 			case "unknown":
 				row.Change = "unverified"
 				row.Decision = "unknown"
+			case "closed":
+				row.Change = "unverified"
+				row.Decision = "deferred"
 			case "fail":
 				same := before.actual == after.actual
 				switch r.Check {
@@ -402,8 +423,11 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 			res.Unknown++
 		case "waived", "warning":
 			res.Warnings++
+		case "deferred":
+			res.Deferred++
 		}
 	}
+	res.Notes = candidate.Closed.notes(res.Deferred)
 	if missingBuild && res.Unknown == 0 {
 		res.Unknown++
 	}
@@ -424,6 +448,9 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 	default:
 		res.Verdict = "PASSED"
 		res.Reason = "required checks satisfied"
+		if candidate.Closed != nil {
+			res.Reason = "closed staging passed, repeat the check on the live site"
+		}
 	}
 	return res
 }
@@ -434,6 +461,9 @@ func (r Result) Summary() string {
 	}
 	fmt.Fprintf(&b, "SEO RELEASE GUARD  ·  %s  ·  %s\n%s\n%d/%d responses  |  %d blockers  |  %d unknown  |  %d fixed  |  %d warnings\n", r.Profile, r.Verdict, r.Reason, r.Received, r.Cases, r.Blockers, r.Unknown, r.Fixed, r.Warnings)
 	fmt.Fprintf(&b, "Production %d/%d responses  |  build verified: production %t, candidate %t\n", r.BaselineReceived, r.Cases, r.BaselineVerified, r.CandidateVerified)
+	for _, note := range r.Notes {
+		fmt.Fprintf(&b, "  %s\n", note)
+	}
 	n := 0
 	for _, row := range r.Rows {
 		if row.Decision == "block" || row.Decision == "unknown" {

@@ -32,6 +32,44 @@ Inventory paths, path prefixes, links and sitemap locations share one URL repres
 
 Use the stable case ID for references. `redirect` is the target case ID for a 301, 302, 303, 307 or 308. Targets must be listed direct 200s. Retired pages may expect 404 or 410. `group` joins language alternatives for a product or page. `locale` uses language or language-region codes, e.g. `uk` or `uk-UA`. A nonempty `marker` requires a marker rule and an exact `data-seo-page` value. This helps distinguish a storefront from a login or fallback page.
 
+## Draft a contract from the live site
+
+`seo-guard init --production https://shop.example --config client/guard.yaml` writes `guard.yaml` and `catalog.csv` into `client/`.
+
+1. The sitemap comes from `--sitemap`, then from `robots.txt`, then from `/sitemap.xml`, `/sitemap_index.xml` and `/wp-sitemap.xml`.
+2. The home page is always included. The rest of `--pages` (200 by default) is shared between categories, products, other pages and blog posts, and spread evenly over each group. The same map gives the same selection. Page types come from sitemap file names, parent folders and product markup.
+3. Each selected page is requested once under the robots.txt rules and the same rate limit as a check. The deadline grows with `--pages` unless you set `--deadline`.
+4. Pages that do not answer with HTTP 200 stay out of the catalog and are listed with the reason.
+5. A rule gets `mode: require` when every live page passes it. Otherwise it gets `mode: no_regression`.
+
+The result describes the site as it is today. It does not know which pages earn money, and it does not add rules for hreflang, sitemaps or product markup. Add those by hand where they matter. `init` never replaces an existing contract without `--force`.
+
+When an address changes, keep both pages in the catalog and update `required_cases`:
+
+```csv
+green-matcha,moved,/green/matcha/,301,,matcha,,,,,,,
+matcha,product,/matcha/,200,,,,,,,,,
+```
+
+Finish editing before the last check of the old site. A saved baseline only works with the contract that produced it.
+
+## Closed staging
+
+Without `--staging-closed` the scanner obeys the candidate's robots.txt, so `Disallow: /` leaves nothing to check. The flag says that the closure is intentional. Guard then requests the selected pages and separates the closure from real defects:
+
+| On staging | Result |
+|---|---|
+| robots.txt denies the root and every selected page | `robots` checks wait for the live site |
+| robots.txt denies only some pages | Ordinary finding |
+| noindex on every page, from a meta tag or a header | `indexing` checks wait for the live site |
+| noindex on some pages only, or a second source on some pages | Ordinary finding |
+| Every absolute canonical, alternate and redirect uses the staging address | Paths are compared and the report says so |
+| Staging and public addresses are mixed | Ordinary finding |
+
+Everything else is judged as usual. With no blockers the exit code is 0, `Deferred` in `result.json` counts the checks that wait, and `Verified` stays false, so the GitHub approval job never accepts a closed preview. Always repeat the check on the live site: a robots.txt or noindex that moves to production with the release is exactly what the deferred checks would catch.
+
+Guard refuses the flag for the public origin. For a password-protected preview set `SEO_GUARD_CANDIDATE_AUTH`. A preview on a private network is still unreachable.
+
 ## Rule fields
 
 `id` is unique. `roles`, `path_prefix` and `query_has` combine by intersection. No selector means all selected pages. The prefix compares the literal leading portion of the inventory path. Use `min_matches` to reject a plan that would silently cover too few cases. The default minimum is one.

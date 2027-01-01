@@ -43,7 +43,8 @@ const hints = {
 };
 const decisions = {
   pass:['Passed','circle'], block:['Blocked','stop'], unknown:['Unverified','question'],
-  warning:['Warning','warning'], waived:['Waived','verified'], skip:['Skipped','minus']
+  warning:['Warning','warning'], waived:['Waived','verified'], skip:['Skipped','minus'],
+  deferred:['After release','clock']
 };
 const plural = (n,word) => n+' '+word+(n === 1?'':'s');
 const capitalize = text => text.charAt(0).toUpperCase() + text.slice(1);
@@ -56,6 +57,8 @@ function reason() {
     if (report.reason !== 'missing mandatory evidence') return capitalize(report.reason)+'.';
     return plural(report.unknown,'required check')+' could not be verified. Review the missing evidence.';
   }
+  if (report.code === 0 && report.closed) return 'No blockers on closed staging. Repeat the check on the live site right after the release.';
+  if (report.code === 1 && !report.verified) return plural(report.blockers,'critical check')+' failed. Fix the blocking checks before the release.';
   if (!report.verified) return 'Diagnostic result only. Release approval requires two verified builds.';
   if (report.code === 0) return 'All required checks passed.'+
     (report.fixed ? ' '+plural(report.fixed,'previous issue')+' resolved.' : '')+
@@ -196,7 +199,7 @@ function populate(article,row) {
   detail.append(comp);
   if(row.State!=='pass' && row.Decision!=='skip'){
     const note=make('div',undefined,'note');
-    const hint=selfCanonical(row) ? 'Set the canonical URL to the parent product without the SKU query parameter.' :
+    const hint=row.Decision==='deferred' ? 'Staging is closed on purpose, so this check waits for the live site.' : selfCanonical(row) ? 'Set the canonical URL to the parent product without the SKU query parameter.' :
       row.Change==='no baseline' ? 'Check production access and collect the missing baseline evidence.' : hints[row.Check];
     note.append(icon('bulb'),make('span',hint || 'Review the policy and compare both responses.'));
     detail.append(note);
@@ -322,7 +325,7 @@ byId('share').onclick=()=>{
   closeMenus();
   copy(['SEO Release Guard · '+report.verdict+' · '+report.profile,
     report.baseline+' → '+report.build, byId('reason').textContent,
-    report.blockers+' blockers · '+report.fixed+' fixed · '+report.unknown+' unverified · '+report.warnings+' warnings',
+    report.blockers+' blockers · '+report.fixed+' fixed · '+report.unknown+' unverified · '+report.warnings+' warnings'+(report.deferred?' · '+report.deferred+' after release':''),
     byId('proof').textContent.trim()].join('\n'));
 };
 // Quote every cell and neutralize spreadsheet formulas in website-derived values.

@@ -23,7 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const Version = "1.0.7-dev"
+const Version = "1.1.0-dev"
 const Day = "2006-01-02"
 
 var ident = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$`)

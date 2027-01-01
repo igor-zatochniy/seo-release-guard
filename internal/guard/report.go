@@ -69,6 +69,9 @@ func (r Result) comment() string {
 	if r.Build != "" {
 		fmt.Fprintf(&b, "\nBuild `%s`\n", r.Build)
 	}
+	if len(r.Notes) > 0 {
+		fmt.Fprintf(&b, "\n%s\n", strings.Join(r.Notes, " "))
+	}
 	n := 0
 	for _, row := range r.Rows {
 		if row.Decision != "block" && row.Decision != "unknown" {
@@ -89,7 +92,7 @@ func (r Result) Write(dir string) error {
 	}
 	var b bytes.Buffer
 	rows := append([]Row{}, r.Rows...)
-	rank := map[string]int{"block": 0, "unknown": 1, "warning": 2, "waived": 3, "pass": 4, "skip": 5}
+	rank := map[string]int{"block": 0, "unknown": 1, "warning": 2, "waived": 3, "deferred": 4, "pass": 5, "skip": 6}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if a, b := rank[rows[i].Decision], rank[rows[j].Decision]; a != b {
 			return a < b

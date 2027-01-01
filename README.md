@@ -14,7 +14,7 @@ A product team needs to fix eight variant canonicals. Seven now point at the rig
 
 **Upgrading to v1.0.6?** Update the browser adapter, capture fresh snapshots and review existing waivers. See the [upgrade notes](docs/github-actions.md#upgrading-to-106).
 
-Building from `main`? [Check the development upgrade notes](docs/github-actions.md#using-main-after-106) before reusing a saved baseline.
+New in `main`: [a contract from one command and checks of closed staging](#start-with-a-new-site). Building from `main`? [Check the development upgrade notes](docs/github-actions.md#using-main-after-106) before reusing a saved baseline.
 
 ## Run the demo
 
@@ -60,6 +60,32 @@ The [sample storefront](examples/storefront) uses synthetic pages, prices and id
 - Optional Playwright checks for selected SKU, displayed price and currency through a defined markup contract.
 
 The scanner requests a reviewed inventory. Removing a variant from sitemap and navigation cannot silently remove its test. A pass applies to the selected URLs and enabled assertions. It cannot predict what a search engine will index.
+
+## Start with a new site
+
+`init` reads the sitemap and the live pages, then writes the policy and the catalog for you. Both commands below are in `main` and will ship in the next release, so [build from source](#run-the-demo) to use them now.
+
+```sh
+./seo-guard init --production https://shop.example --config client/guard.yaml
+```
+
+It selects up to 200 pages across page types (`--pages` changes that), opens each one once and saves a contract with four rules: status, canonical, robots.txt and indexing. Pages that the live site does not serve with HTTP 200 are left out and listed. If the live site already breaks a rule somewhere, old defects stay warnings and only new ones block the release. Read the result before the first check and add the pages that matter most.
+
+Staging sites are often closed to crawlers. Declare that, and Guard checks them anyway:
+
+```sh
+./seo-guard check --config client/guard.yaml --production https://shop.example \
+  --candidate https://staging.shop.example --staging-closed --out client/before
+```
+
+After the release, compare the public site with the snapshot of the old one:
+
+```sh
+./seo-guard check --config client/guard.yaml --baseline client/before/baseline.json \
+  --max-age 720h --candidate https://shop.example --out client/after
+```
+
+[How closed staging is judged](docs/policy.md#closed-staging)
 
 ## Check your deployment
 

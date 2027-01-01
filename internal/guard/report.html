@@ -36,9 +36,9 @@
       {{template "shield.svg" .}}
       <div class="intro">
         <div class="profile"><i></i>Release check <span>/</span><code>{{.Profile}}</code></div>
-        <h1 id="title">{{if eq .Code 0}}Release <em>passed</em>{{else if eq .Code 1}}Release <em>blocked</em>{{else if eq .Code 2}}Evidence <em>incomplete</em>{{else}}Check <em>failed</em>{{end}}</h1>
+        <h1 id="title">{{if eq .Code 0}}{{if .Notes}}Staging{{else}}Release{{end}} <em>passed</em>{{else if eq .Code 1}}Release <em>blocked</em>{{else if eq .Code 2}}Evidence <em>incomplete</em>{{else}}Check <em>failed</em>{{end}}</h1>
         <p id="reason">{{.Reason}}</p>
-        <div class="builds">
+        {{if or .Build .BaselineBuild}}<div class="builds">
           <div><span>Production</span><code>{{if .BaselineBuild}}{{.BaselineBuild}}{{else}}No ID{{end}}</code>
             {{if .BaselineVerified}}<span class="confirmed" title="Production build verified" aria-label="Production build verified"><svg aria-hidden="true" class="ic"><use href="#i-check"/></svg></span>{{else}}<span class="uncertain">Unverified</span>{{end}}
           </div>
@@ -46,7 +46,7 @@
           <div><span>Candidate</span><code>{{if .Build}}{{.Build}}{{else}}No ID{{end}}</code>
             {{if .CandidateVerified}}<span class="confirmed" title="Candidate build verified" aria-label="Candidate build verified"><svg aria-hidden="true" class="ic"><use href="#i-check"/></svg></span>{{else}}<span class="uncertain">Unverified</span>{{end}}
           </div>
-        </div>
+        </div>{{end}}
       </div>
     </div>
     <div class="stats">
@@ -57,6 +57,7 @@
       <div class="metric gold"><div><svg aria-hidden="true" class="ic"><use href="#i-warning"/></svg>Warnings & waivers</div><strong>{{.Warnings}}</strong></div>
     </div>
   </section>
+  {{with .Notes}}<section class="card notes" aria-label="Closed staging"><svg aria-hidden="true" class="ic"><use href="#i-clock"/></svg><div><strong>Closed staging</strong>{{range .}} <span>{{.}}</span>{{end}}</div></section>{{end}}
   <div class="section-head">
     <h2>Check results <span class="number">{{len .Rows}}</span></h2>
     <button class="plain" id="info"><svg aria-hidden="true" class="ic"><use href="#i-info"/></svg>Run details</button>
@@ -108,7 +109,7 @@
 <div id="toast" role="status" hidden></div>
 <script>
 const data = {{.Rows}} || [];
-const report = {code:{{.Code}}, verdict:{{.Verdict}}, profile:{{.Profile}}, blockers:{{.Blockers}}, unknown:{{.Unknown}}, fixed:{{.Fixed}}, warnings:{{.Warnings}}, build:{{.Build}}, baseline:{{.BaselineBuild}}, verified:{{.Verified}}, reason:{{.Reason}}};
+const report = {code:{{.Code}}, verdict:{{.Verdict}}, profile:{{.Profile}}, blockers:{{.Blockers}}, unknown:{{.Unknown}}, fixed:{{.Fixed}}, warnings:{{.Warnings}}, build:{{.Build}}, baseline:{{.BaselineBuild}}, verified:{{.Verified}}, closed:{{if .Notes}}true{{else}}false{{end}}, deferred:{{.Deferred}}, reason:{{.Reason}}};
 {{template "interactions.js"}}
 </script>
 </body>

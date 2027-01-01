@@ -22,9 +22,11 @@ import (
 
 const usage = `SEO Release Guard
   seo-guard demo [--scenario partial|fixed|rollback|unchanged] [--out out]
+  seo-guard init --production URL [--config guard.yaml] [--pages 200] [--sitemap /sitemap.xml]
   seo-guard validate|plan --config guard.yaml
   seo-guard check --config guard.yaml --production URL --candidate URL [--build ID --baseline-build ID]
   seo-guard check --config guard.yaml --baseline FILE --candidate URL [--build ID]
+  seo-guard check ... --staging-closed   when robots.txt or noindex closes the preview on purpose
   seo-guard replay --config guard.yaml --baseline FILE --snapshot FILE
   seo-guard explain --result out/result.json --case CASE
   seo-guard version
@@ -77,7 +79,7 @@ func run(ctx context.Context, args []string) (int, error) {
 		fmt.Println(guard.Version)
 		return 0, nil
 	}
-	if !slices.Contains([]string{"validate", "plan", "demo", "check", "replay", "explain"}, cmd) {
+	if !slices.Contains([]string{"init", "validate", "plan", "demo", "check", "replay", "explain"}, cmd) {
 		return 3, errors.New("unknown command, see --help")
 	}
 	f := flag.NewFlagSet(cmd, flag.ContinueOnError)
@@ -95,9 +97,13 @@ func run(ctx context.Context, args []string) (int, error) {
 	scenario := f.String("scenario", "partial", "demo scenario: "+strings.Join(fixture.Scenarios, ", "))
 	file := f.String("result", "out/result.json", "saved report for explain")
 	id := f.String("case", "", "inventory ID to explain")
+	pages := f.Int("pages", 200, "init: most pages to select from the sitemap")
+	sitemap := f.String("sitemap", "", "init: sitemap path, several separated by commas (default: from robots.txt)")
+	force := f.Bool("force", false, "init: replace an existing contract")
 	o := guard.Defaults()
 	f.BoolVar(&o.Local, "local", false, "only allow literal loopback origins")
 	f.BoolVar(&o.AmbiguousHeaders, "ambiguous-headers", false, "treat preview header noindex as unattributed")
+	stagingClosed := f.Bool("staging-closed", false, "check: the candidate is closed to crawlers on purpose (robots.txt or noindex on every page)")
 	f.IntVar(&o.Workers, "workers", o.Workers, "per-origin workers")
 	f.IntVar(&o.RPS, "rps", o.RPS, "per-origin requests per second")
 	f.IntVar(&o.Retries, "retries", o.Retries, "temporary failure retries")
@@ -111,6 +117,19 @@ func run(ctx context.Context, args []string) (int, error) {
 	}
 	if f.NArg() != 0 {
 		return 3, errors.New("unexpected positional argument")
+	}
+	if cmd == "init" {
+		if *prod == "" {
+			return 3, errors.New("init needs --production with the address of the live site")
+		}
+		budget := *deadline
+		custom := false
+		f.Visit(func(v *flag.Flag) { custom = custom || v.Name == "deadline" })
+		if !custom {
+			budget = scanTime(*pages, o.RPS)
+		}
+		o.Authorization = os.Getenv("SEO_GUARD_PRODUCTION_AUTH")
+		return initContract(ctx, *prod, *config, *sitemap, *pages, *force, budget, o)
 	}
 	if cmd == "explain" {
 		var r guard.Result
@@ -253,6 +272,7 @@ func run(ctx context.Context, args []string) (int, error) {
 		}()
 		opts := o
 		if cmd == "check" {
+			opts.Closed = *stagingClosed
 			opts.Authorization = os.Getenv("SEO_GUARD_CANDIDATE_AUTH")
 		}
 		b, err = p.Scan(ctx, *cand, *build, opts)
@@ -288,6 +308,9 @@ func run(ctx context.Context, args []string) (int, error) {
 		return 3, err
 	}
 	fmt.Print(result.Summary())
+	if cmd == "check" && b.Unread() && b.Origin != p.Policy.PublicOrigin {
+		fmt.Println("robots.txt closes this candidate. If that is on purpose, repeat the check with --staging-closed.")
+	}
 	fmt.Println("Report:", filepath.Join(*dir, "report.html"))
 	return result.Code, nil
 }

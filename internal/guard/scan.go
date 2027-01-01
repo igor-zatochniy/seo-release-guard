@@ -26,6 +26,7 @@ type Options struct {
 	Workers, RPS, Retries        int
 	Timeout                      time.Duration
 	Local, AmbiguousHeaders      bool
+	Closed                       bool // The operator keeps crawlers out of this preview on purpose.
 	Authorization, BrowserScript string
 }
 
@@ -47,6 +48,7 @@ type Snapshot struct {
 	Sitemap                       MapFacts
 	Requests                      int64
 	Fatal                         string
+	Closed                        *Closure `json:",omitempty"`
 }
 type scanner struct {
 	p             *Plan
@@ -58,6 +60,7 @@ type scanner struct {
 	confirmed     atomic.Int64
 	wrongBuild    atomic.Bool
 	cancel        context.CancelFunc
+	found         func(source, path string) // Optional listener for sitemap pages.
 }
 type response struct {
 	code    int
@@ -66,36 +69,42 @@ type response struct {
 	problem string
 }
 
-func (p *Plan) Scan(ctx context.Context, origin, build string, o Options) (Snapshot, error) {
+// newScanner validates operator input before any network access.
+func (p *Plan) newScanner(origin, build string, o Options, cancel context.CancelFunc) (*scanner, error) {
 	origin, e := Origin(origin)
 	if e != nil {
-		return Snapshot{}, e
+		return nil, e
 	}
 	u, _ := url.Parse(origin)
 	if o.Local {
 		ip, e := netip.ParseAddr(u.Hostname())
 		if e != nil || !ip.IsLoopback() {
-			return Snapshot{}, errors.New("local mode accepts literal loopback origins only")
+			return nil, errors.New("local mode accepts literal loopback origins only")
 		}
 	}
 	if o.Authorization != "" && u.Scheme != "https" && !o.Local {
-		return Snapshot{}, errors.New("authorization requires HTTPS")
+		return nil, errors.New("authorization requires HTTPS")
 	}
 	if o.Workers < 1 || o.Workers > 32 || o.RPS < 1 || o.RPS > 500 || o.Retries < 0 || o.Retries > 3 || o.Timeout <= 0 || o.Timeout > time.Minute {
-		return Snapshot{}, errors.New("invalid workers (1..32), rps (1..500), retries (0..3) or timeout (0..1m)")
+		return nil, errors.New("invalid workers (1..32), rps (1..500), retries (0..3) or timeout (0..1m)")
 	}
 	if p.Policy.BuildHeader != "" && !buildID.MatchString(build) || p.Policy.BuildHeader == "" && build != "" {
-		return Snapshot{}, errors.New("build ID and policy build_header must be specified together")
+		return nil, errors.New("build ID and policy build_header must be specified together")
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	if o.Closed && origin == p.Policy.PublicOrigin {
+		return nil, errors.New("a public site cannot be checked as closed staging")
+	}
+	if o.Closed && o.AmbiguousHeaders {
+		return nil, errors.New("closed staging already covers site-wide noindex headers, drop ambiguous headers")
+	}
 	tr := crawler.NewHTTPTransport(crawler.TransportConfig{Workers: o.Workers, AllowPrivateTargets: o.Local}, o.Timeout)
-	defer tr.CloseIdleConnections()
-	sc := scanner{p: p, opts: o, origin: origin, build: build, limit: rate.NewLimiter(rate.Limit(o.RPS), 1), cancel: cancel,
-		client: &http.Client{Transport: tr, Timeout: o.Timeout, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}
-	s := Snapshot{Schema: 1, PlanHash: p.Hash, Origin: origin, Build: build, Time: time.Now().UTC().Format(time.RFC3339), Pages: map[string]Facts{}}
-	var google, agent *robots.Policy
-	rb := sc.fetch(ctx, "/robots.txt", robots.MaxPolicyBytes)
+	return &scanner{p: p, opts: o, origin: origin, build: build, limit: rate.NewLimiter(rate.Limit(o.RPS), 1), cancel: cancel,
+		client: &http.Client{Transport: tr, Timeout: o.Timeout, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+
+// robots returns nil policies when the file cannot be read reliably.
+func (s *scanner) robots(ctx context.Context) (google, agent *robots.Policy, rb response) {
+	rb = s.fetch(ctx, "/robots.txt", robots.MaxPolicyBytes)
 	if rb.problem == "" && (rb.code == 200 || rb.code == 404 || rb.code == 410) {
 		body := ""
 		if rb.code == 200 {
@@ -106,7 +115,50 @@ func (p *Plan) Scan(ctx context.Context, origin, build string, o Options) (Snaps
 			agent, _ = robots.CompilePolicyContext(ctx, body, "SEOReleaseGuard")
 		}
 	}
+	return google, agent, rb
+}
+
+// facts reads one response as a page of this plan's public origin.
+func (p *Plan) facts(c Case, r response, origin string, ambiguous bool) Facts {
+	f := Facts{Status: r.code, Problem: r.problem}
+	if r.problem != "" {
+		return f
+	}
+	if r.code >= 300 && r.code < 400 {
+		base, _ := url.Parse(p.Policy.PublicOrigin + c.Path)
+		if locations := r.h.Values("Location"); len(locations) > 1 {
+			// Location is a single destination. Keep the order and
+			// multiplicity without persisting any raw header values.
+			key := digest([]byte(strings.Join(locations, "\x00")))
+			f.Location = fmt.Sprintf("[multiple Location headers: %d, evidence %s]", len(locations), key[:24])
+		} else {
+			f.Location = p.ref(base, r.h.Get("Location"), false)
+		}
+	} else if r.code == 200 {
+		p.extract(&f, c, r.h, r.data, origin, ambiguous)
+	}
+	return f
+}
+
+func (p *Plan) Scan(ctx context.Context, origin, build string, o Options) (Snapshot, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	sc, e := p.newScanner(origin, build, o, cancel)
+	if e != nil {
+		return Snapshot{}, e
+	}
+	defer sc.client.CloseIdleConnections()
+	origin = sc.origin
+	s := Snapshot{Schema: 1, PlanHash: p.Hash, Origin: origin, Build: build, Time: time.Now().UTC().Format(time.RFC3339), Pages: map[string]Facts{}}
+	google, agent, _ := sc.robots(ctx)
 	out := make([]Facts, len(p.Cases))
+	var preview *previewView
+	if o.Closed {
+		// The operator owns this preview and asked for the check, so its
+		// robots.txt is evidence here and not an instruction to leave.
+		agent, _ = robots.CompilePolicyContext(ctx, "", "SEOReleaseGuard")
+		preview = p.previewView(origin)
+	}
 	var next atomic.Int64
 	var wg sync.WaitGroup
 	for range min(o.Workers, len(out)) {
@@ -118,43 +170,37 @@ func (p *Plan) Scan(ctx context.Context, origin, build string, o Options) (Snaps
 				}
 				c := p.Cases[i]
 				u, _ := url.Parse(c.Path)
-				f := Facts{}
+				access := ""
 				if google != nil {
 					if ok, err := google.AllowsURLContext(ctx, u); err == nil {
-						f.Robots = "deny"
+						access = "deny"
 						if ok {
-							f.Robots = "allow"
+							access = "allow"
 						}
 					}
 				}
 				if !allowed(ctx, agent, u) {
-					f.Problem = "robots policy unavailable or disallows collector"
-					out[i] = f
+					out[i] = Facts{Robots: access, Problem: "robots policy unavailable or disallows collector"}
 					continue
 				}
 				r := sc.fetch(ctx, c.Path, 4<<20)
-				f.Status = r.code
-				f.Problem = r.problem
-				if r.problem == "" {
-					if r.code >= 300 && r.code < 400 {
-						base, _ := url.Parse(p.Policy.PublicOrigin + c.Path)
-						if locations := r.h.Values("Location"); len(locations) > 1 {
-							// Location is a single destination. Keep the order and
-							// multiplicity without persisting any raw header values.
-							key := digest([]byte(strings.Join(locations, "\x00")))
-							f.Location = fmt.Sprintf("[multiple Location headers: %d, evidence %s]", len(locations), key[:24])
-						} else {
-							f.Location = p.ref(base, r.h.Get("Location"), false)
-						}
-					} else if r.code == 200 {
-						p.extract(&f, c, r.h, r.data, origin, o.AmbiguousHeaders)
-					}
+				out[i] = p.facts(c, r, origin, o.AmbiguousHeaders)
+				out[i].Robots = access
+				if preview != nil {
+					preview.pages[i] = preview.plan.facts(c, r, origin, false)
+					preview.pages[i].Robots = access
 				}
-				out[i] = f
 			}
 		})
 	}
 	wg.Wait()
+	if preview != nil {
+		root := &url.URL{Path: "/"}
+		blanket := google != nil && !allowed(ctx, google, root)
+		if s.Closed = preview.closure(out, blanket); s.Closed != nil && s.Closed.Host {
+			out, sc.p = preview.pages, preview.plan
+		}
+	}
 	for i, c := range p.Cases {
 		s.Pages[c.ID] = out[i]
 	}
@@ -473,6 +519,9 @@ func (s *scanner) maps(ctx context.Context, agent *robots.Policy) (m MapFacts) {
 						todo = append(todo, path)
 					} else {
 						m.Entries++
+						if s.found != nil {
+							s.found(source, path)
+						}
 						if c, ok := s.p.ByPath[path]; ok {
 							m.Listed[c.ID] = true
 						}
