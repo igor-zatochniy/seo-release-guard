@@ -2,9 +2,9 @@
 
 The verification workflow in this project tests the checker against synthetic pages. The separate storefront workflow is designed for a shop pipeline. It needs the shop's actual deployment IDs, origins and reviewed policy.
 
-## Using main after 1.0.5
+## Upgrading to 1.0.6
 
-Update the CLI and `e2e/variants.cjs` together. Run a fresh comparison against both origins before using a saved baseline. The new plan digest rejects older snapshots, including those from the previous development build, with exit code 3. Keep the matching binary for historical replays.
+Update the CLI and `e2e/variants.cjs` together. Run a fresh comparison against both origins before using a saved baseline. Version 1.0.6 rejects snapshots from 1.0.5 and earlier with exit code 3. Keep the matching binary for historical replays.
 
 Revalidate sampled policies before deployment. A blocking `and` threshold must be reachable with the selected cases. List each normalized sitemap root once. Review existing canonical and hreflang exceptions against the new report, since the evidence now tracks target URLs across catalog edits.
 
