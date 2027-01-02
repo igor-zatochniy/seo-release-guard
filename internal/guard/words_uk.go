@@ -28,7 +28,9 @@ var ukrainian = map[string]string{
 	"The list below shows what to change on each page. Then run the check again.": "Нижче вказано, що змінити на кожній сторінці. Потім повторіть перевірку.",
 	"No answer for %s more.":               "Ще без відповіді: %s.",
 	"Nothing on staging stops the launch.": "На тестовому сайті нічого не зупиняє запуск.",
+
 	"The live site has to confirm %s. Repeat the check right after the launch.": "На основному сайті лишилося виконати: %s. Зробіть це одразу після запуску.",
+
 	"All required checks passed.":                                            "Усі обов’язкові перевірки пройдено.",
 	"The release can go ahead. This covers %s and %s of this run.":           "Можна запускати. Обсяг перевірки: %s, %s.",
 	"Diagnostic result only. Release approval requires two verified builds.": "Це лише діагностика. Для дозволу на запуск потрібні дві підтверджені версії.",
