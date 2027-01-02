@@ -171,7 +171,7 @@ func TestInitThenCheckClosedStaging(t *testing.T) {
 	try(1, check(bad, "broken", "--staging-closed")...)
 	try(0, check(good, "before", "--staging-closed")...)
 	html, err := os.ReadFile(filepath.Join(dir, "before", "report.html"))
-	if err != nil || !bytes.Contains(html, []byte("Closed staging")) {
+	if err != nil || !bytes.Contains(html, []byte("After the launch")) {
 		t.Fatalf("report does not mention closed staging: %v", err)
 	}
 	// After the release the same contract runs on the public address, and the

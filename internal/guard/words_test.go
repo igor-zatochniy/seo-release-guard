@@ -39,13 +39,25 @@ func TestReportIsTranslated(t *testing.T) {
 	}
 	collect(`\{\{t "([^"]+)"`, page)
 	collect(`\bt\('([^']+)'\)`, script)
-	collect(`counted\('([^']+)'`, script)
-	collect(`counted\('[^']+',[a-z.]+,'([^']+)'`, script)
+	code := read(t, "brief.go", "fixes.go", "report.go")
+	collect(`\bsay\("([^"]+)"`, code)
+	collect(`\bword\(lang, "([^"]+)"`, code)
+	for _, m := range regexp.MustCompile(`amount\(lang, [^"]+, "([^"]+)"\)|noun :?= "([^"]+)"|done :?= "([^"]+)"`).FindAllStringSubmatch(code, -1) {
+		if m[3] != "" {
+			texts[m[3]] = true
+		} else {
+			texts["N "+m[1]+m[2]] = true
+		}
+	}
 	collect(`\['([^']+)','[a-z]+'\]`, script)
-	for _, name := range []string{"names", "hints"} {
-		_, block, _ := strings.Cut(script, "const "+name+" = {")
-		block, _, _ = strings.Cut(block, "\n};")
-		collect(`\w+:'([^']+)'`, block)
+	_, block, _ := strings.Cut(script, "const hints = {")
+	block, _, _ = strings.Cut(block, "\n};")
+	collect(`\w+:'([^']+)'`, block)
+	for _, v := range checkNames {
+		texts[v] = true
+	}
+	for _, v := range verify {
+		texts[v] = true
 	}
 	for _, v := range causes {
 		texts[v.title], texts[v.advice] = true, true
@@ -59,6 +71,7 @@ func TestReportIsTranslated(t *testing.T) {
 	for _, key := range []string{"Release|passed", "Staging|passed", "Release|blocked", "Evidence|incomplete", "Check|failed"} {
 		texts[key] = true
 	}
+	delete(texts, "N ") // Joined with a noun in the code.
 	for text := range texts {
 		if _, ok := ukrainian[text]; !ok {
 			t.Errorf("no translation for %q", text)
@@ -132,8 +145,8 @@ func TestEvidenceIsTranslated(t *testing.T) {
 
 func TestFixList(t *testing.T) {
 	r := Result{Code: 1, Verdict: "BLOCKED", Profile: "shop", Time: "2027-01-02T10:00:00Z", Rows: []Row{
-		{URL: "/old/", Check: "http", Expected: "301 → /new/", Actual: "404", State: "fail", Decision: "block"},
-		{URL: "/old2/", Check: "http", Expected: "301 → /new2/", Actual: "301 → / [evidence 0123456789abcdef01234567]", State: "fail", Decision: "block"},
+		{URL: "/old/", Rule: "HTTP", Check: "http", Before: "200", Expected: "301 → /new/", Actual: "404", State: "fail", Decision: "block"},
+		{URL: "/old2/", Rule: "HTTP", Check: "http", Before: "200", Expected: "301 → /new2/", Actual: "301 → / [evidence 0123456789abcdef01234567]", State: "fail", Decision: "block"},
 		{URL: "/old3/", Check: "http", Expected: "301 → /new3/", Actual: "302 → /new3/", State: "fail", Decision: "block"},
 		{URL: "/gone/", Check: "http", Expected: "200", Actual: "404", State: "fail", Decision: "block"},
 		{URL: "/guide/", Role: "new", Check: "http", Expected: "200", Actual: "404", State: "fail", Decision: "block"},
@@ -160,8 +173,8 @@ func TestFixList(t *testing.T) {
 	}
 	text := r.FixList("uk")
 	for _, line := range []string{
-		"Запуск зупинено", "02.01.2027, 10:00 UTC", "має бути: HTTP 301 → /new/", "зараз: HTTP 301 → / (головна)", "зараз: адреса поза списком",
-		"має бути: https://shop.example/tea/c/", "Усі вони в розділі /tea/", "зараз: сайт не відповів", "НЕ ЗУПИНЯЄ ЗАПУСК",
+		"Запуск зупинено. 7 нових помилок і 2 незавершені зміни.", "02.01.2027, 10:00 UTC", "має бути: HTTP 301 → /new/", "зараз: HTTP 301 → / (головна)", "зараз: адреса поза списком",
+		"має бути: https://shop.example/tea/c/", "Усі вони в розділі /tea/", "зараз: сайт не відповів", "НЕ ЗУПИНЯЄ ЗАПУСК", "Як перевірити: Відкрийте адресу командою curl -I", "має пройти правило HTTP.",
 	} {
 		if !strings.Contains(text, line) {
 			t.Errorf("no %q in\n%s", line, text)
@@ -183,7 +196,7 @@ func TestFixList(t *testing.T) {
 	if saved := read(t, filepath.Join(dir, "result.json"), filepath.Join(dir, "summary.md")); cyrillic.MatchString(saved) {
 		t.Error("the files for programs must stay in English")
 	}
-	if !strings.HasPrefix(read(t, filepath.Join(dir, FixFile)), "\ufeffSEO Release Guard · shop\r\nЗапуск зупинено\r\n") {
+	if !strings.HasPrefix(read(t, filepath.Join(dir, FixFile)), "\ufeffSEO Release Guard · shop\r\nЗапуск зупинено. 7 нових помилок і 2 незавершені зміни.\r\n") {
 		t.Error("the list should open in Notepad as it is")
 	}
 	r.Code, r.Verdict, r.Rows = 0, "PASSED", nil

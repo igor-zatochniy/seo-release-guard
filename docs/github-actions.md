@@ -2,6 +2,10 @@
 
 The verification workflow in this project tests the checker against synthetic pages. The separate storefront workflow is designed for a shop pipeline. It needs the shop's actual deployment IDs, origins and reviewed policy.
 
+## Upgrading to 1.3.0
+
+Only the presentation changed. Contracts, snapshots, `result.json` and exit codes stay the same. `summary.md` and the terminal output now explain the decision in words, so do not parse them. `fixes.txt` also names the rule to pass and a way to check each fix.
+
 ## Upgrading to 1.2.0
 
 Snapshots from 1.1.0 and existing contracts work as they are, and the browser adapter has not changed. `result.json`, `summary.md` and exit codes keep their format.

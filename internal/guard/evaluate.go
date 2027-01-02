@@ -469,7 +469,7 @@ func (r Result) Summary() string {
 	if r.Inventory > r.Cases {
 		fmt.Fprintf(&b, "Selected %d of %d inventory URLs\n", r.Cases, r.Inventory)
 	}
-	fmt.Fprintf(&b, "SEO RELEASE GUARD  ·  %s  ·  %s\n%s\n%d/%d responses  |  %d blockers  |  %d unknown  |  %d fixed  |  %d warnings\n", r.Profile, r.Verdict, r.Reason, r.Received, r.Cases, r.Blockers, r.Unknown, r.Fixed, r.Warnings)
+	fmt.Fprintf(&b, "SEO RELEASE GUARD  ·  %s  ·  %s\n%s\n%d/%d responses  |  %d blockers  |  %d unknown  |  %d fixed  |  %d warnings\n", r.Profile, r.Verdict, r.Brief("en").String(), r.Received, r.Cases, r.Blockers, r.Unknown, r.Fixed, r.Warnings)
 	fmt.Fprintf(&b, "Production %d/%d responses  |  build verified: production %t, candidate %t\n", r.BaselineReceived, r.Cases, r.BaselineVerified, r.CandidateVerified)
 	for _, note := range r.Notes {
 		fmt.Fprintf(&b, "  %s\n", note)

@@ -25,11 +25,6 @@ for (let i = 0; i < 36; i++) {
   path.setAttribute('opacity', i%9===0 ? .95 : .48);
   byId('waves').append(path);
 }
-const names = {
-  http:'HTTP status', canonical:'Canonical', robots:'Robots.txt', indexing:'Indexability',
-  sitemap:'XML sitemap', links:'Internal links', hreflang:'Hreflang', product:'Product schema',
-  marker:'Page identity', variant_ui:'Variant selection'
-};
 const hints = {
   canonical:'Use exactly one server-rendered canonical in the page head. Check the HTTP Link header and the target page.',
   robots:'Check Googlebot access to this path and its query string in robots.txt.',
@@ -47,35 +42,11 @@ const decisions = {
   warning:['Warning','warning'], waived:['Waived','verified'], skip:['Skipped','minus'],
   deferred:['After release','clock']
 };
-const few = lang==='uk' && new Intl.PluralRules('uk');
-const plural = (n,noun) => {
-  if (!few) return n+' '+noun+(n === 1?'':'s');
-  const forms=t(noun).split('|');
-  return n+' '+forms[{one:0,few:1}[few.select(n)] ?? 2];
-};
-// A sentence can need its number in another place.
-const counted = (text,n,noun) => t(text).replace('{n}',plural(n,noun));
+const few = lang==='uk';
 const capitalize = text => text.charAt(0).toUpperCase() + text.slice(1);
 const topRow = data[0];
 const selfCanonical = row => row && row.Check==='canonical' && row.Role==='variant' &&
   row.Actual===row.URL && !row.Expected.endsWith(row.Actual) && row.State==='fail';
-function reason() {
-  if (report.code === 3) return capitalize(report.explained)+'.';
-  if (report.code === 2) {
-    if (report.reason !== 'missing mandatory evidence') return capitalize(report.explained)+'.';
-    return counted('{n} could not be verified. Review the missing evidence.',report.unknown,'required check');
-  }
-  if (report.code === 0 && report.closed) return t('No blockers on closed staging. Repeat the check on the live site right after the release.');
-  if (report.code === 1 && !report.verified) return counted('{n} failed. Fix the blocking checks before the release.',report.blockers,'critical check');
-  // Without build IDs there is no approval to miss, only a comparison of two sites.
-  if (!report.verified && (report.build || report.baseline)) return t('Diagnostic result only. Release approval requires two verified builds.');
-  if (report.code === 0) return t('All required checks passed.')+
-    (report.fixed ? ' '+counted('{n} resolved.',report.fixed,'previous issue') : '')+
-    (report.warnings ? ' '+counted('{n} to review.',report.warnings,'advisory finding') : '');
-  if (report.blockers === 1 && selfCanonical(topRow)) return t('One variant still points to itself instead of its parent product.');
-  return counted('{n} failed. Review the blocking checks before deployment.',report.blockers,'critical check');
-}
-byId('reason').textContent=reason();
 const timestamp=document.querySelector('time');
 const date=new Date(timestamp.dateTime);
 if (!Number.isNaN(+date)) {
@@ -84,7 +55,7 @@ if (!Number.isNaN(+date)) {
     new Intl.DateTimeFormat(lang==='uk'?'uk':'en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(date)+
     '  ·  '+date.toISOString().slice(11,16)+' UTC';
 }
-document.querySelectorAll('.metric strong,.tabs span').forEach(item=>{
+document.querySelectorAll('.tabs span').forEach(item=>{
   if(item.textContent.trim()==='0') item.classList.add('zero');
 });
 
@@ -128,14 +99,27 @@ document.addEventListener('keydown',event=>{
     byId('q').focus();
   }
 });
-byId('theme').onclick=()=>{
-  const dark=document.documentElement.dataset.theme!=='dark';
-  document.documentElement.dataset.theme=dark?'dark':'light';
-  const name=t(dark?'Use light theme':'Use dark theme');
+function nameTheme() {
+  const name=t(document.documentElement.dataset.theme==='dark'?'Use light theme':'Use dark theme');
   byId('theme').title=name;
   byId('theme').setAttribute('aria-label',name);
+}
+byId('theme').onclick=()=>{
+  const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';
+  document.documentElement.dataset.theme=theme;
+  try {localStorage.setItem('seo-guard-theme',theme)} catch {}
+  nameTheme();
 };
+nameTheme();
 byId('info').onclick=()=>byId('run').showModal();
+if(byId('details')) byId('details').onclick=()=>byId('run').showModal();
+
+// The verdict stays on screen after the banner has scrolled away.
+new IntersectionObserver(([hero])=>{
+  const away=!hero.isIntersecting && hero.boundingClientRect.top<0;
+  byId('mini').hidden=!away;
+  document.querySelector('header').classList.toggle('compact',away);
+},{rootMargin:'-72px 0px 0px'}).observe(document.querySelector('.hero'));
 byId('close').onclick=()=>byId('run').close();
 byId('run').onclick=event=>{
   if(event.target!==byId('run')) return;
@@ -163,55 +147,109 @@ async function copy(text,button) {
     if(!ok) {window.prompt(t('Copy this value'),text);return}
   }
   if(button){
-    button.replaceChildren(icon('check'));
-    button.setAttribute('aria-label',t('Copied'));
-    setTimeout(()=>{button.replaceChildren(icon('copy'));button.setAttribute('aria-label',button.title)},1800);
+    const mark=button.querySelector('.ic');
+    mark.replaceWith(icon('check'));
+    clearTimeout(button.timer);
+    button.timer=setTimeout(()=>button.querySelector('.ic').replaceWith(icon('copy')),1800);
   }
   if(!byId('run').open) toast(t('Copied to clipboard'));
 }
 byId('copyhash').title=t('Copy plan hash');
-if(byId('copyfixes')) byId('copyfixes').onclick=()=>copy(report.fixes);
+if(byId('copycommand')) byId('copycommand').onclick=()=>copy(byId('command').textContent,byId('copycommand'));
+// An assignment carries the page, both values, the rule and a way to check it.
+const assignment=(task,items)=>task.Head+items.map(item=>item.Text).join('\n')+task.Tail;
+if(byId('copyall')) byId('copyall').onclick=()=>copy(report.oneTask ?
+  assignment(report.tasks[0],report.tasks[0].Items) : report.fixes,byId('copyall'));
+for(const button of document.querySelectorAll('[data-task]')){
+  const task=report.tasks[button.dataset.task];
+  button.onclick=()=>copy(assignment(task,task.Items),button);
+}
+function taskFor(row) {
+  for(const task of report.tasks){
+    const item=task.Items.find(item=>item.URL===row.URL && item.Rule===row.Rule);
+    if(item) return assignment(task,[item]);
+  }
+}
+
+// Mark only the part of an address that differs. A long address with one wrong
+// parameter is hard to read otherwise.
+const address=/(?:https?:\/\/[^/\s]+)?(\/\S*)/;
+function difference(wrong,right) {
+  const a=wrong.match(address),b=right.match(address);
+  if(!a||!b||a[1]===b[1]) return null;
+  const x=a[1].split(/(?<=\/)|(?=[?&#])/),y=b[1].split(/(?<=\/)|(?=[?&#])/);
+  let start=0,end=0;
+  while(start<Math.min(x.length,y.length)&&x[start]===y[start]) start++;
+  while(end<Math.min(x.length,y.length)-start&&x[x.length-1-end]===y[y.length-1-end]) end++;
+  // Two addresses that share only the first slash are simply different.
+  if(start<2&&!end) return null;
+  const span=(match,parts)=>{
+    const from=match.index+match[0].length-match[1].length+parts.slice(0,start).join('').length;
+    return [from,from+parts.slice(start,parts.length-end).join('').length];
+  };
+  return [span(a,x),span(b,y)];
+}
+function highlight(code,span) {
+  const text=code.textContent;
+  if(!span||span[0]===span[1]) return;
+  code.replaceChildren(text.slice(0,span[0]),make('mark',text.slice(...span)),text.slice(span[1]));
+}
+function compare(now,want) {
+  const spans=now&&want&&difference(now.textContent,want.textContent);
+  if(spans){highlight(now,spans[0]);highlight(want,spans[1])}
+}
+for(const item of document.querySelectorAll('.pages-list li')) compare(item.querySelector('.now code'),item.querySelector('.want code'));
 byId('copyhash').onclick=()=>copy(byId('hash').textContent,byId('copyhash'));
 
-function valueBox(label,text,kind,symbol,highlightQuery=false) {
+function valueBox(label,text,kind,symbol) {
   const box=make('div',undefined,'value '+kind);
-  const dt=make('dt');
+  const dt=make('dt'),dd=make('dd');
   dt.append(icon(symbol),label);
-  const dd=make('dd');
-  const code=make('code',text || t('Unavailable'));
-  if(highlightQuery && text.includes('?')){
-    const start=text.indexOf('?');
-    code.textContent=text.slice(0,start);
-    code.append(make('mark',text.slice(start)));
-  }
-  dd.append(code);
-  box.append(dt,dd);
+  dd.append(make('code',text || t('Unavailable')));
   if(text){
     const button=make('button',undefined,'plain square');
     button.title=t('Copy')+(few?': ':' ')+label.toLowerCase();
     button.setAttribute('aria-label',button.title);
     button.append(icon('copy'));
     button.onclick=()=>copy(text,button);
-    box.append(button);
+    dd.append(button);
   }
+  box.append(dt,dd);
   return box;
 }
+const narrow=matchMedia('(max-width:750px)');
 function populate(article,row) {
   if(article.childElementCount>1)return;
   const detail=make('div',undefined,'detail');
   const comp=make('dl',undefined,'comparison');
   const style=row.State==='pass'?'good':row.State==='fail'?'bad':'';
-  const removedQuery=row.Check==='canonical' && row.Change==='fixed' && row.Before.startsWith(row.Actual+'?');
-  const highlight=selfCanonical(row);
-  comp.append(valueBox(t('Production'),row.Before,'before','layers',removedQuery || (highlight && row.Before===row.Actual)),
-    valueBox(t('Candidate'),row.Actual,'candidate '+style,style==='bad'?'stop':style==='good'?'circle':'question',highlight),
-    valueBox(t('Expected'),row.Expected,'target','flag'));
+  const now=valueBox(t('Candidate'),row.Actual,'candidate '+style,style==='bad'?'stop':style==='good'?'circle':'question');
+  const want=valueBox(t('Expected'),row.Expected,'target','flag');
+  const before=valueBox(t('Production'),row.Before,'before','layers');
+  if(style==='bad') compare(now.querySelector('code'),want.querySelector('code'));
+  if(style==='good' && row.Change==='fixed') highlight(before.querySelector('code'),difference(row.Before,row.Actual)?.[0]);
+  if(row.Before && row.Before===row.Actual){
+    // The same value twice teaches nothing, so a phone shows it on request.
+    const same=make('details'),dd=before.querySelector('dd');
+    same.append(make('summary',t('Same as on the new site')),...dd.childNodes);
+    same.querySelector('summary').append(icon('down'));
+    same.open=!narrow.matches;
+    dd.append(same);
+  }
+  comp.append(now,want,before);
   detail.append(comp);
   if(row.State!=='pass' && row.Decision!=='skip'){
     const note=make('div',undefined,'note');
     const hint=row.Decision==='deferred' ? t('Staging is closed on purpose, so this check waits for the live site.') : selfCanonical(row) ? t('Set the canonical URL to the parent product without the SKU query parameter.') :
       row.Change==='no baseline' ? t('Check production access and collect the missing baseline evidence.') : t(hints[row.Check]);
     note.append(icon('bulb'),make('span',hint || t('Review the policy and compare both responses.')));
+    const task=taskFor(row);
+    if(task){
+      const button=make('button',undefined,'bordered');
+      button.append(icon('copy'),t('Copy task'));
+      button.onclick=()=>copy(task,button);
+      note.append(button);
+    }
     detail.append(note);
   }
   const extra=make('div',undefined,'evidence');
@@ -313,6 +351,32 @@ for(const tab of tabs){
   if(key!=='all' && !Array.from(select.options).some(option=>option.value===key)) tab.disabled=true;
   tab.onclick=()=>{resetFields();if(key!=='all')select.value=key;update()};
 }
+function showChecks() {
+  byId('checks').focus({preventScroll:true});
+  byId('checks').scrollIntoView();
+}
+for(const button of document.querySelectorAll('[data-jump],[data-rule]')) button.onclick=()=>{
+  resetFields();
+  byId('q').value='';
+  const {jump,rule}=button.dataset;
+  if(rule) byId('rules').value=rule;
+  else byId(jump==='fixed'?'changes':'decision').value=jump;
+  update();
+  showChecks();
+};
+// An address in the list of fixes leads to its evidence in the table.
+for(const button of document.querySelectorAll('[data-of]')) button.onclick=()=>{
+  resetFields();
+  byId('q').value='';
+  update();
+  const index=data.findIndex(row=>row.URL===button.dataset.url && row.Rule===button.dataset.of);
+  offset=Math.floor(index/size)*size;
+  render(false);
+  const entry=byId('results').children[index-offset];
+  entry.open=true;
+  entry.querySelector('summary').focus({preventScroll:true});
+  entry.scrollIntoView({block:'center'});
+};
 byId('q').oninput=update;
 byId('apply').onclick=()=>{closeMenus();byId('filter').focus()};
 byId('reset').onclick=byId('clear').onclick=reset;
@@ -331,13 +395,20 @@ if(!data.length){
 }
 render(topRow && (topRow.Decision!=='pass'||topRow.Change==='fixed'));
 
+// Paper has no buttons, so the whole list of pages goes to print.
+let folded=[];
+window.addEventListener('beforeprint',()=>{
+  folded=Array.from(document.querySelectorAll('.pages-list details:not([open])'));
+  for(const item of folded) item.open=true;
+});
+window.addEventListener('afterprint',()=>{for(const item of folded) item.open=false});
 byId('print').onclick=()=>{closeMenus();window.print()};
 byId('share').onclick=()=>{
   closeMenus();
   const counts=[[report.blockers,'blockers'],[report.fixed,'fixed'],[report.unknown,'unverified'],[report.warnings,'warnings']];
   if(report.deferred) counts.push([report.deferred,'after release']);
   copy(['SEO Release Guard · '+t(report.verdict)+' · '+report.profile,
-    report.baseline||report.build?report.baseline+' → '+report.build:'', byId('reason').textContent,
+    report.baseline||report.build?report.baseline+' → '+report.build:'', [byId('lead').textContent,byId('why').textContent].join(' '),
     counts.map(([n,name])=>few?t(name)+': '+n:n+' '+name).join(' · '),
     byId('proof').textContent.trim()].filter(Boolean).join('\n'));
 };

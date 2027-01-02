@@ -48,6 +48,7 @@ func loadReport(lang string) *template.Template {
 		"say":   func(text string) string { return evidence(lang, text) },
 		"title": func(key string) []string { return strings.Split(word(lang, key), "|") },
 		"level": func(name string) string { return word(lang, levels[name]) },
+		"names": func() map[string]string { return checkNames },
 	}).ParseFS(reportFiles, "report.html", "report/*.css", "report/*.svg", "report/*.js", "report/*.txt"))
 }
 
@@ -87,6 +88,7 @@ func ReadJSON(file string, dst any) error {
 func (r Result) comment() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<!-- seo-release-guard:%s -->\n## SEO Release Guard · %s\n\n**%s** · %d/%d candidate responses · %d blockers · %d unverified · %d fixed · %d warnings\n", r.Profile, r.Verdict, r.Profile, r.Received, r.Cases, r.Blockers, r.Unknown, r.Fixed, r.Warnings)
+	fmt.Fprintf(&b, "\n%s\n", r.Brief("en"))
 	fmt.Fprintf(&b, "\nProduction %d/%d responses · build verified %t · candidate build verified %t\n", r.BaselineReceived, r.Cases, r.BaselineVerified, r.CandidateVerified)
 	if r.Build != "" {
 		fmt.Fprintf(&b, "\nBuild `%s`\n", r.Build)
@@ -127,11 +129,33 @@ func (r Result) Write(dir, lang string) error {
 		}
 		return rows[i].Change == "fixed" && rows[j].Change != "fixed"
 	})
+	brief, fixes := r.Brief(lang), r.Fixes(lang)
 	report := struct {
 		Result
-		Fixes   []Fix
-		FixList string
-	}{r, r.Fixes(lang), r.FixList(lang)}
+		Brief    Brief
+		Metrics  []Metric
+		Groups   []fixGroup
+		Fixes    []Fix
+		Scope    string
+		Tasks    []Task
+		FixList  string
+		Coverage []Coverage
+		OneTask  bool // One cause decides, so one task is enough to copy.
+		Shown    int  // Counters that a phone has room for.
+	}{r, brief, r.metrics(lang, brief), groupFixes(fixes), fixes, "", r.tasks(lang, fixes), r.FixList(lang), r.coverage(lang), false, 0}
+	report.OneTask = len(report.Groups) > 0 && len(report.Groups[0].Fixes) == 1
+	for _, m := range report.Metrics {
+		if m.Shown() {
+			report.Shown++
+		}
+	}
+	pages := map[string]bool{}
+	for _, fix := range fixes {
+		for _, item := range fix.Items {
+			pages[item.URL] = true
+		}
+	}
+	report.Scope = fmt.Sprintf(word(lang, "%s, %s"), amount(lang, len(fixes), "cause"), amount(lang, len(pages), "page"))
 	for i := range rows {
 		row := &rows[i]
 		row.Expected, row.Before, row.Actual, row.Evidence = evidence(lang, row.Expected), evidence(lang, row.Before), evidence(lang, row.Actual), evidence(lang, row.Evidence)

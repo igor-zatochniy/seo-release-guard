@@ -8,9 +8,11 @@
 
 A product team needs to fix eight variant canonicals. Seven now point at the right parent. The last variant still points to itself. A regression-only check sees zero new defects. Guard can block the rollout until the eighth fix ships.
 
-![A blocked release with seven fixes and one remaining variant](docs/report.png)
+![A blocked release. Seven of eight required fixes are done, and the report shows the last canonical as it is now and as it should be](docs/report.png)
 
 [Download](https://github.com/igor-zatochniy/seo-release-guard/releases/latest) · [Start with a new site](#start-with-a-new-site) · [Watch the demo](docs/releases/v1.0.6/demo.gif) · [Run it locally](#run-the-demo) · [Write a policy](docs/policy.md) · [Protect a deployment](docs/github-actions.md) · [Design and tests](docs/design.md)
+
+**Next release, v1.3.0:** the report explains the decision in one sentence, shows the next step for each outcome and copies a ready task for a developer. Build from source to use it today.
 
 **New in v1.2.0:** [a redirect table as input](#when-addresses-change), a list of fixes in every report and [reports in Ukrainian](#reports-in-ukrainian). Snapshots from 1.1.0 still work. Upgrading from an older version? See the [upgrade notes](docs/github-actions.md#upgrading-to-120).
 
@@ -25,9 +27,14 @@ go build -trimpath -o seo-guard ./cmd/seo-guard
 ./seo-guard demo --scenario partial --out out/partial
 ```
 
-The second command intentionally returns **1**. Open `out/partial/report.html` locally. The first blocker opens automatically so you can compare the production and candidate canonicals with the expected parent. On Windows build with `-o seo-guard.exe` and run `.\seo-guard.exe`.
+The second command intentionally returns **1**. Open `out/partial/report.html` locally. **Review S100** in the banner leads to the last variant and shows its canonical next to the expected parent. On Windows build with `-o seo-guard.exe` and run `.\seo-guard.exe`.
 
-The report works offline as a single HTML file. **What to fix** groups the findings by cause and says what to change. **Copy the list** puts it into a task or a message, and the same text is saved as `fixes.txt`. Below it, choose **Blocking** or **Fixed**, press `/` to search for a SKU, or filter by rule, decision, page type and change. **Export** saves every matching check to CSV, prints the current page or copies a summary. **Run details** shows the verification status and plan hash. Use the moon icon to switch to dark mode.
+The report works offline as a single HTML file.
+
+- **The banner** says what the decision rests on, for example *7 of 8 required fixes are done*, and leads to the next step. The verdict stays on screen while you scroll.
+- **What to fix** groups the findings by cause and shows each page as it is now and as it should be. **Copy task** hands over the page, both values, the rule and a way to check the fix. The same list is saved as `fixes.txt`.
+- **All evidence** holds every check. Press `/` to search for a SKU, or filter by rule, decision, page type and change.
+- **Export** saves the filtered checks to CSV, prints the page or copies a summary. The theme follows your system until you switch it.
 
 ```sh
 ./seo-guard demo --scenario fixed --out out/fixed
@@ -83,7 +90,7 @@ After the release, compare the public site with the snapshot of the old one:
   --max-age 720h --candidate https://shop.example --out client/after
 ```
 
-![Fourteen blockers on a closed staging site, grouped into five causes to fix](docs/releases/v1.2.0/fixes.png)
+![Fourteen blockers on a closed staging site, grouped into five causes to fix](docs/releases/v1.3.0/fixes.png)
 
 [How closed staging is judged](docs/policy.md#closed-staging)
 

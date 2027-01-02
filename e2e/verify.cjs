@@ -6,6 +6,7 @@ const {spawnSync}=require('node:child_process');
 const assert=require('node:assert/strict');
 const {pathToFileURL}=require('node:url');
 const {chromium}=require('playwright');
+const axe=fs.readFileSync(require.resolve('axe-core/axe.min.js'),'utf8');
 const {verify,summarize}=require('../integration/gate.cjs');
 const exe=path.resolve(process.argv[2]||'bin/seo-guard');
 const dir=path.resolve(process.argv[3]||'out/e2e');
@@ -59,7 +60,7 @@ function demo(scenario,code,ui=true){
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,180))});
   page.on('request',r=>{if(/^https?:/.test(r.url()))errors.push('External request: '+r.url())});
-  const checks=page.locator('#results details');
+  const checks=page.locator('#results>details');
   async function openReport(name,title,symbol){
    await page.goto(pathToFileURL(path.join(dir,name,'report.html')).href);
    await page.evaluate(()=>document.fonts.ready);
@@ -68,6 +69,8 @@ function demo(scenario,code,ui=true){
    assert.equal(await page.locator('#mark path').getAttribute('class'),symbol);
    assert.ok(await page.evaluate(()=>Array.from(document.fonts).some(f=>f.family==='Inter'&&f.status==='loaded')));
   }
+  // Following a link inside the page moves the focus a moment later.
+  const focused=id=>page.waitForFunction(id=>document.activeElement.id===id,id);
   async function checkLayout(width){
    await page.setViewportSize({width,height:820});
    assert.ok(await page.evaluate(()=>{
@@ -77,13 +80,60 @@ function demo(scenario,code,ui=true){
       shield.right<=hero.right && shield.top>=hero.top && shield.bottom<=hero.bottom;
    }),'Clipped report at '+width+'px');
   }
+  // Every state stays readable with a screen reader and in both themes.
+  async function checkAccess(name){
+   for(const theme of ['light','dark']){
+    await page.evaluate(theme=>{document.documentElement.dataset.theme=theme},theme);
+    await page.evaluate(axe);
+    const found=await page.evaluate(()=>axe.run(document,{resultTypes:['violations']}));
+    assert.deepEqual(found.violations.map(v=>[v.id,v.nodes[0].target]),[],name+' '+theme);
+   }
+   await page.evaluate(()=>{document.documentElement.dataset.theme='light'});
+  }
+  await page.emulateMedia({colorScheme:'dark'});
+  await openReport('partial','Release blocked','alert');
+  assert.equal(await page.getAttribute('html','data-theme'),'dark');
+  assert.equal(await page.getAttribute('#theme','title'),'Use light theme');
+  await page.emulateMedia({colorScheme:'light'});
+  await openReport('partial','Release blocked','alert');
+  // No new violations and still blocked: the banner has to explain why.
+  assert.equal(await page.textContent('#lead'),'7 of 8 required fixes are done.');
+  assert.equal(await page.textContent('#why'),'Nothing new broke, but one required change is still open. S100: canonical should name the main page.');
+  assert.deepEqual([await page.locator('.track i').count(),await page.locator('.track .done').count()],[8,7]);
+  assert.match(await page.innerText('.metric.red'),/Blockers\s+1\s+0 new, all known before/);
+  assert.match(await page.innerText('.metric.green'),/Required fixes\s+7 \/ 8\s+1 left/);
+  await page.evaluate(()=>{copy=text=>{window.copied=text}});
+  const task=/^Canonical should name the main page\nstorefront-acceptance · build demo-partial\n[\s\S]*\/uk\/tea\/sencha\/\?sku=S100\n  now: \/uk\/tea\/sencha\/\?sku=S100\n  should be: https:\/\/shop\.example\/uk\/tea\/sencha\/\n\nHow to check: [\s\S]*Rule to pass: SKU-CAN-01\.$/;
+  for(const button of ['#copyall','[data-task]','#results .note button']){
+   await page.evaluate(()=>{window.copied=''});
+   await page.focus(button);
+   await page.keyboard.press('Enter');
+   assert.match(await page.evaluate(()=>window.copied),task,button);
+  }
+  await page.focus('.candidate dd button');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(()=>window.copied),'/uk/tea/sencha/?sku=S100');
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.locator('#mini').waitFor({state:'hidden'});
+  assert.equal(await page.textContent('#go'),'Review S100');
+  await page.click('#go');
+  await focused('fix-0');
+  await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
+  await page.locator('#mini').waitFor();
+  assert.match(await page.innerText('#mini'),/Release blocked\s+1 to fix/);
+  await page.click('.link');
+  assert.match(await page.evaluate(()=>document.activeElement.textContent),/Blocked\/uk\/tea\/sencha\/\?sku=S100/);
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.click('.metric.red');
+  assert.equal(await checks.count(),1);
+  await focused('checks');
   await openReport('partial','Release blocked','alert');
   assert.equal(await page.locator('.emblem').evaluate(el=>getComputedStyle(el).animationName),'seal-in');
   await page.emulateMedia({reducedMotion:'reduce'});
   assert.equal(await page.locator('.emblem').evaluate(el=>getComputedStyle(el).animationName),'none');
   assert.equal(await page.locator('.metric').first().evaluate(el=>getComputedStyle(el).animationName),'none');
   assert.equal(await checks.count(),50);
-  assert.equal(await page.locator('#results details[open]').count(),1);
+  assert.equal(await page.locator('#results>details[open]').count(),1);
   await page.click('[data-tab=block]');
   assert.equal(await checks.count(),1);
   assert.match(await checks.first().innerText(),/https:\/\/shop.example\/uk\/tea\/sencha\//);
@@ -139,19 +189,43 @@ function demo(scenario,code,ui=true){
   assert.ok(await page.isHidden('#filters'));
   await page.evaluate(()=>window.scrollTo(0,0));
   await page.screenshot({path:path.join(dir,'mobile.png'),fullPage:true});
-  await page.emulateMedia({reducedMotion:'no-preference'});
+  assert.ok(await page.evaluate(()=>{
+   const top=name=>document.querySelector(name).getBoundingClientRect().top;
+   return top('.candidate')<top('.target') && top('.target')<top('.before') && top('.single')<top('.about p');
+  }),'A phone shows what to change first');
+  await page.reload();
+  assert.ok(await page.isHidden('.before details code'));
+  await page.click('.before summary');
+  assert.ok(await page.isVisible('.before details code'));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await checkAccess('partial, phone');
+  await page.setViewportSize({width:1440,height:950});
+  await openReport('partial','Release blocked','alert');
+  assert.ok(await page.isVisible('.before details code'));
+  await checkAccess('partial');
   await openReport('fixed','Release passed','tick');
-  assert.ok(await page.isVisible('#results details[open] .candidate.good'));
+  assert.equal(await page.textContent('#lead'),'8 of 8 required fixes are done.');
+  await checkAccess('fixed');
+  await page.click('#go');
+  await focused('coverage');
+  await page.click('[data-rule=SKU-CAN-01]');
+  assert.equal(await checks.count(),8);
+  await openReport('fixed','Release passed','tick');
+  assert.ok(await page.isVisible('#results>details[open] .candidate.good'));
   await page.click('[data-tab=fixed]');
   await page.fill('#q','sencha-uk-S100');
   assert.equal(await checks.count(),1);
   assert.equal(await page.textContent('.candidate code'),'/uk/tea/sencha/');
   assert.equal(await page.textContent('.before mark'),'?sku=S100');
   await openReport('incomplete','Evidence incomplete','pause');
+  assert.match(await page.textContent('#why'),/^The sitemap did not open completely\. Restore access/);
+  await checkAccess('incomplete');
   await page.click('[data-tab=unknown]');
   assert.ok(await checks.count()>0);
   await checkLayout(320);
   await openReport('mixed','Check failed','cross');
+  assert.equal(await page.textContent('#lead'),'The pages came from different builds.');
+  await checkAccess('mixed');
   assert.ok(await page.isVisible('#empty'));
   assert.ok(await page.isHidden('.tools'));
   await openReport('replay','Release blocked','alert');
@@ -159,18 +233,20 @@ function demo(scenario,code,ui=true){
   assert.equal(await page.locator('.fixes article').count(),1);
   await openReport('uk','Запуск зупинено','alert');
   assert.equal(await page.evaluate(()=>Array.from(document.fonts).filter(f=>f.family==='Inter'&&f.status==='loaded').length),2);
-  assert.match(await page.innerText('.fixes'),/Canonical має вести на основну сторінку[\s\S]*має бути/);
+  assert.match(await page.innerText('.fixes'),/Canonical має вести на основну сторінку[\s\S]*Має бути/);
+  assert.equal(await page.textContent('#lead'),'Виконано 7 з 8 обов’язкових правок.');
+  await checkAccess('uk');
   await page.click('[data-tab=block]');
-  assert.match(await page.innerText('#results'),/Зупиняє запуск[\s\S]*Старий сайт[\s\S]*Новий сайт[\s\S]*Має бути/);
+  assert.match(await page.innerText('#results'),/Зупиняє запуск[\s\S]*Новий сайт[\s\S]*Має бути[\s\S]*Старий сайт/);
   await page.click('#export');
   const sheet=page.waitForEvent('download');
   await page.click('#csv');
   assert.match(fs.readFileSync(await (await sheet).path(),'utf8'),/^\uFEFF"?Рішення"?;[\s\S]*"зупиняє запуск";/);
   for(const width of [1440,1100,930,768,600,412,320]){
    await checkLayout(width);
-   assert.deepEqual(await page.evaluate(()=>Array.from(document.querySelectorAll('button,.badge,.metric>div')).filter(el=>el.clientWidth&&el.scrollWidth>el.clientWidth+1).map(el=>el.textContent.trim())),[]);
+   assert.deepEqual(await page.evaluate(()=>Array.from(document.querySelectorAll('button,.badge,.label,.light,.ghost,.mini')).filter(el=>el.clientWidth&&el.scrollWidth>el.clientWidth+1).map(el=>el.textContent.trim())),[]);
   }
   assert.deepEqual(errors,[]);
-  console.log('Offline report · four verdicts, replay, filters, export, Ukrainian, desktop + mobile · OK');
+  console.log('Offline report · four verdicts, next steps, tasks, accessibility, replay, filters, export, Ukrainian, desktop + mobile · OK');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -2,6 +2,7 @@ package guard
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -9,13 +10,27 @@ import (
 // Fix is one cause and every address where it shows up, written for the
 // person who changes the site.
 type Fix struct {
+	ID            int
 	Level         string // block, unknown or warning
 	Title, Advice string
+	Check         string // How to see the result without this tool.
+	Rules         []string
 	Items         []FixItem
 }
 
 // FixItem compares one address with the contract.
-type FixItem struct{ URL, Now, Want string }
+type FixItem struct {
+	URL, Now, Want, Rule string
+	known                bool // The live site has the same problem.
+}
+
+// Known reports that the release did not cause any of these problems.
+func (f Fix) Known() bool {
+	return f.Level == "block" && !slices.ContainsFunc(f.Items, func(v FixItem) bool { return !v.known })
+}
+
+// Both reports that the list can show the current and the right value.
+func (f Fix) Both() bool { return f.Items[0].Now != "" && f.Items[0].Want != "" }
 
 const maxShown = 5
 
@@ -44,7 +59,7 @@ var causes = []struct{ id, title, advice string }{
 	{"site", "Canonical leads to another site", "Use the public address of the site, not the address of staging."},
 	{"form", "Canonical is written incorrectly", "Write the full address of the page with https."},
 	{"canonical", "Canonical names the wrong page", "Google may drop these pages from search. Put the expected address into canonical."},
-	{"copy", "Canonical should name the main page", "These pages are copies. Put the address of the main page into canonical."},
+	{"copy", "Canonical should name the main page", "The page is a copy. Put the address of the main page into canonical."},
 	{"link", "The Link header contradicts canonical", "Name the same address in the header and in the page code, or remove the header."},
 	{"no-sitemap", "The page is missing from the sitemap", "Add the address to the sitemap."},
 	{"sitemap", "The sitemap has extra addresses or errors", "Leave only working main addresses in the sitemap."},
@@ -53,12 +68,20 @@ var causes = []struct{ id, title, advice string }{
 	{"product", "Product markup describes another product", "Check the product ID and SKU in the JSON-LD code."},
 	{"variant_ui", "The page shows another product variant", "The selected variant, price and currency should match the catalog."},
 	{"marker", "Another page opens instead", "Check for a login form or a fallback template."},
+	{"map", "The sitemap did not open completely", "Open every file of the sitemap for the check and repeat it."},
+	{"browser", "The browser check did not run", "Run the check with the browser script, or remove this rule from the contract."},
 	{"baseline", "The old site gave no data to compare", "Repeat the check when the old site answers."},
 	{"unread", "The check could not read the page", "Open the site for the check, without a password or limits, and repeat it."},
 }
 
 // cause sorts a row by what has to change, not by the rule that noticed it.
 func (r Row) cause() string {
+	switch {
+	case r.State != "fail" && strings.Contains(r.Evidence, "Candidate sitemap scan incomplete"):
+		return "map"
+	case r.Actual == "browser observation missing":
+		return "browser"
+	}
 	if r.State == "pass" {
 		return "baseline"
 	}
@@ -131,7 +154,7 @@ func (r Row) sides(lang, cause string) (now, want string) {
 		return plain(lang, r.Before), ""
 	case "unread", "noindex", "sitemap", "links", "hreflang", "product", "variant_ui", "marker":
 		return now, ""
-	case "index", "robots", "robots-open", "no-sitemap":
+	case "index", "robots", "robots-open", "no-sitemap", "map", "browser":
 		return "", ""
 	case "no-canonical":
 		now = ""
@@ -163,12 +186,21 @@ func (r Result) Headline() string {
 func (r Result) Fixes(lang string) []Fix {
 	var out []Fix
 	for _, level := range []string{"block", "unknown", "warning"} {
-		found := map[string][]FixItem{}
+		found, checks, rules := map[string][]FixItem{}, map[string]string{}, map[string][]string{}
+		seen := map[[4]string]bool{}
 		for _, row := range r.Rows {
 			if row.Decision == level {
 				id := row.cause()
 				now, want := row.sides(lang, id)
-				found[id] = append(found[id], FixItem{row.URL, now, want})
+				checks[id] = row.Check
+				if !slices.Contains(rules[id], row.Rule) {
+					rules[id] = append(rules[id], row.Rule)
+				}
+				// Two rules can ask for the same change on the same page.
+				if key := [4]string{id, row.URL, now, want}; !seen[key] {
+					seen[key] = true
+					found[id] = append(found[id], FixItem{row.URL, now, want, row.Rule, row.Change == "existing" && !row.planned()})
+				}
 			}
 		}
 		for _, v := range causes {
@@ -180,7 +212,7 @@ func (r Result) Fixes(lang string) []Fix {
 			if dir := sharedFolder(items); dir != "" {
 				advice += " " + fmt.Sprintf(word(lang, "All of them are in %s, so one change in the template may be enough."), dir)
 			}
-			out = append(out, Fix{level, word(lang, v.title), advice, items})
+			out = append(out, Fix{len(out), level, word(lang, v.title), advice, word(lang, verify[checks[v.id]]), rules[v.id], items})
 		}
 	}
 	return out
@@ -202,6 +234,86 @@ func sharedFolder(items []FixItem) string {
 	return dir
 }
 
+// fixGroup keeps what stops the release apart from what can wait.
+type fixGroup struct {
+	Level, Icon string
+	Named       bool // The heading is needed only when there is something to tell apart.
+	Fixes       []Fix
+}
+
+func groupFixes(fixes []Fix) []fixGroup {
+	var out []fixGroup
+	icons := map[string]string{"block": "stop", "unknown": "question", "warning": "warning"}
+	for _, fix := range fixes {
+		if len(out) == 0 || out[len(out)-1].Level != fix.Level {
+			out = append(out, fixGroup{Level: fix.Level, Icon: icons[fix.Level]})
+		}
+		last := &out[len(out)-1]
+		last.Fixes = append(last.Fixes, fix)
+	}
+	for i := range out {
+		out[i].Named = len(out) > 1 || out[i].Level == "warning"
+	}
+	return out
+}
+
+// verify tells a developer how to look at the page before the next full check.
+var verify = map[string]string{
+	"http":       "Request the address with curl -I and compare the code and the Location header.",
+	"canonical":  "Open the page source and find link rel=\"canonical\".",
+	"robots":     "Open robots.txt and look for a rule that covers this address.",
+	"indexing":   "Look for noindex in the page source and in the X-Robots-Tag response header.",
+	"sitemap":    "Open the sitemap with all its files and search for the address.",
+	"links":      "Search the page source for links with the SKU parameter.",
+	"hreflang":   "Open the source of every language version and compare the hreflang links.",
+	"product":    "Open the page source and read the JSON-LD block.",
+	"variant_ui": "Open the page in a browser and look at the selected variant, price and currency.",
+	"marker":     "Open the page in a private window and make sure that it is the right one.",
+}
+
+// Task is an assignment for a developer. The report joins its parts, so that
+// one address can be handed over without the others.
+type Task struct {
+	Head, Tail string
+	Items      []TaskItem
+}
+
+// TaskItem is one address of the assignment.
+type TaskItem struct{ URL, Rule, Text string }
+
+func (item FixItem) text(lang string) string {
+	text := item.URL + "\n"
+	if item.Now != "" {
+		text += fmt.Sprintf("  %s: %s\n", word(lang, "now"), item.Now)
+	}
+	if item.Want != "" {
+		text += fmt.Sprintf("  %s: %s\n", word(lang, "should be"), item.Want)
+	}
+	return text
+}
+
+func (f Fix) howToCheck(lang string) string {
+	return fmt.Sprintf(word(lang, "How to check: %s Then repeat the SEO Release Guard check. Rule to pass: %s."), f.Check, strings.Join(f.Rules, ", "))
+}
+
+func (r Result) tasks(lang string, fixes []Fix) []Task {
+	project := r.Profile
+	if r.Build != "" {
+		project += " · " + fmt.Sprintf(word(lang, "build %s"), r.Build)
+	}
+	out := make([]Task, len(fixes))
+	for i, fix := range fixes {
+		out[i] = Task{
+			Head: fmt.Sprintf("%s\n%s\n\n%s\n\n", fix.Title, project, fix.Advice),
+			Tail: "\n" + fix.howToCheck(lang),
+		}
+		for _, item := range fix.Items {
+			out[i].Items = append(out[i].Items, TaskItem{item.URL, item.Rule, item.text(lang)})
+		}
+	}
+	return out
+}
+
 // FixList is the same list as plain text for an email, a chat or a task.
 func (r Result) FixList(lang string) string {
 	fixes := r.Fixes(lang)
@@ -209,7 +321,8 @@ func (r Result) FixList(lang string) string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "SEO Release Guard · %s\n%s\n", r.Profile, strings.ReplaceAll(word(lang, r.Headline()), "|", " "))
+	brief := r.Brief(lang)
+	fmt.Fprintf(&b, "SEO Release Guard · %s\n%s. %s\n", r.Profile, strings.ReplaceAll(word(lang, r.Headline()), "|", " "), brief.Lead)
 	if t, err := time.Parse(time.RFC3339, r.Time); err == nil {
 		layout := "2 Jan 2006, 15:04 UTC"
 		if lang == "uk" {
@@ -225,16 +338,11 @@ func (r Result) FixList(lang string) string {
 		}
 		fmt.Fprintf(&b, "\n%d. %s (%d)\n%s\n", i+1, fix.Title, len(fix.Items), fix.Advice)
 		for _, item := range fix.Items {
-			fmt.Fprintf(&b, "  %s\n", item.URL)
-			if item.Now != "" {
-				fmt.Fprintf(&b, "    %s: %s\n", word(lang, "now"), item.Now)
-			}
-			if item.Want != "" {
-				fmt.Fprintf(&b, "    %s: %s\n", word(lang, "should be"), item.Want)
-			}
+			b.WriteString("\n" + item.text(lang))
 		}
+		fmt.Fprintf(&b, "\n%s\n", fix.howToCheck(lang))
 	}
 	return b.String()
 }
 
-var levels = map[string]string{"block": "Fix first", "unknown": "Check again", "warning": "Does not stop the launch"}
+var levels = map[string]string{"block": "Stops the release", "unknown": "Could not be checked", "warning": "Does not stop the release"}

@@ -46,6 +46,10 @@ The Go binary embeds the report template, styles, SVG artwork, JavaScript and th
 
 Translations live in `internal/guard/words_uk.go`. A test reads the template, the script and the collectors, so a new phrase without a translation fails the build. `result.json` and `summary.md` use the original values and never depend on the language.
 
+The banner answers three questions in order: what the decision is, what it rests on and what to do next. Its text comes from `Result.Brief` in `internal/guard/brief.go`, which the terminal and `summary.md` also use. It counts one unit, the changes that the contract requires from this release. That is why a release with no new violations can still be blocked at 7 of 8.
+
+A fix group holds one cause with the current and the expected value of each page. Phones show these values before the explanation, and fold the production value when it repeats the candidate. Every state passes axe-core in both themes in `e2e/verify.cjs`.
+
 The HTML view groups blockers and unverified checks first, then prioritizes fixes within each decision. This leaves the original JSON order and release decision intact. The table renders 50 rows at a time. CSV export includes every filtered page, while printing covers the visible page. Treat exported reports as build artifacts because they may contain URLs and observed values.
 
 ## Operations
