@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>{{.Verdict}} · {{.Profile}} — SEO Release Guard</title>
+<title>{{t .Verdict}} · {{.Profile}} — SEO Release Guard</title>
 <style>{{fontFace}}
 {{template "layout.css"}}
 </style>
@@ -20,12 +20,12 @@
     </svg>SEO Release Guard <span class="version">v{{.Version}}</span></div>
     <div class="actions">
       <time datetime="{{.Time}}"><svg aria-hidden="true" class="ic"><use href="#i-calendar"/></svg><span>{{.Time}}</span></time>
-      <button class="plain square" id="theme" aria-label="Use dark theme" title="Use dark theme"><svg aria-hidden="true" class="ic"><use href="#i-moon"/></svg><svg aria-hidden="true" class="ic"><use href="#i-sun"/></svg></button>
-      <button class="primary" id="export" aria-expanded="false" aria-controls="downloads"><svg aria-hidden="true" class="ic"><use href="#i-download"/></svg>Export <svg aria-hidden="true" class="ic"><use href="#i-down"/></svg></button>
+      <button class="plain square" id="theme" aria-label="{{t "Use dark theme"}}" title="{{t "Use dark theme"}}"><svg aria-hidden="true" class="ic"><use href="#i-moon"/></svg><svg aria-hidden="true" class="ic"><use href="#i-sun"/></svg></button>
+      <button class="primary" id="export" aria-expanded="false" aria-controls="downloads"><svg aria-hidden="true" class="ic"><use href="#i-download"/></svg>{{t "Export"}} <svg aria-hidden="true" class="ic"><use href="#i-down"/></svg></button>
       <div class="popover" id="downloads" hidden>
-        <button id="csv"><svg aria-hidden="true" class="ic"><use href="#i-table"/></svg>Export filtered CSV</button>
-        <button id="print"><svg aria-hidden="true" class="ic"><use href="#i-print"/></svg>Print current page</button>
-        <button id="share"><svg aria-hidden="true" class="ic"><use href="#i-copy"/></svg>Copy summary</button>
+        <button id="csv"><svg aria-hidden="true" class="ic"><use href="#i-table"/></svg>{{t "Export filtered CSV"}}</button>
+        <button id="print"><svg aria-hidden="true" class="ic"><use href="#i-print"/></svg>{{t "Print current page"}}</button>
+        <button id="share"><svg aria-hidden="true" class="ic"><use href="#i-copy"/></svg>{{t "Copy summary"}}</button>
       </div>
     </div>
   </div>
@@ -35,82 +35,96 @@
     <div class="hero">
       {{template "shield.svg" .}}
       <div class="intro">
-        <div class="profile"><i></i>Release check <span>/</span><code>{{.Profile}}</code></div>
-        <h1 id="title">{{if eq .Code 0}}{{if .Notes}}Staging{{else}}Release{{end}} <em>passed</em>{{else if eq .Code 1}}Release <em>blocked</em>{{else if eq .Code 2}}Evidence <em>incomplete</em>{{else}}Check <em>failed</em>{{end}}</h1>
-        <p id="reason">{{.Reason}}</p>
+        <div class="profile"><i></i>{{t "Release check"}} <span>/</span><code>{{.Profile}}</code></div>
+        <h1 id="title">{{with title .Headline}}{{index . 0}} <em>{{index . 1}}</em>{{end}}</h1>
+        <p id="reason">{{say .Reason}}</p>
         {{if or .Build .BaselineBuild}}<div class="builds">
-          <div><span>Production</span><code>{{if .BaselineBuild}}{{.BaselineBuild}}{{else}}No ID{{end}}</code>
-            {{if .BaselineVerified}}<span class="confirmed" title="Production build verified" aria-label="Production build verified"><svg aria-hidden="true" class="ic"><use href="#i-check"/></svg></span>{{else}}<span class="uncertain">Unverified</span>{{end}}
+          <div><span>{{t "Production"}}</span><code>{{if .BaselineBuild}}{{.BaselineBuild}}{{else}}{{t "No ID"}}{{end}}</code>
+            {{if .BaselineVerified}}<span class="confirmed" title="{{t "Production build verified"}}" aria-label="{{t "Production build verified"}}"><svg aria-hidden="true" class="ic"><use href="#i-check"/></svg></span>{{else}}<span class="uncertain">{{t "Unverified"}}</span>{{end}}
           </div>
           <svg aria-hidden="true" class="ic"><use href="#i-arrow"/></svg>
-          <div><span>Candidate</span><code>{{if .Build}}{{.Build}}{{else}}No ID{{end}}</code>
-            {{if .CandidateVerified}}<span class="confirmed" title="Candidate build verified" aria-label="Candidate build verified"><svg aria-hidden="true" class="ic"><use href="#i-check"/></svg></span>{{else}}<span class="uncertain">Unverified</span>{{end}}
+          <div><span>{{t "Candidate"}}</span><code>{{if .Build}}{{.Build}}{{else}}{{t "No ID"}}{{end}}</code>
+            {{if .CandidateVerified}}<span class="confirmed" title="{{t "Candidate build verified"}}" aria-label="{{t "Candidate build verified"}}"><svg aria-hidden="true" class="ic"><use href="#i-check"/></svg></span>{{else}}<span class="uncertain">{{t "Unverified"}}</span>{{end}}
           </div>
         </div>{{end}}
       </div>
     </div>
     <div class="stats">
-      <div class="metric total"><div><svg aria-hidden="true" class="ic"><use href="#i-globe"/></svg>URLs checked</div><strong>{{.Received}}<small> / {{.Cases}}</small></strong></div>
-      <div class="metric red"><div><svg aria-hidden="true" class="ic"><use href="#i-stop"/></svg>Blockers</div><strong>{{.Blockers}}</strong></div>
-      <div class="metric green"><div><svg aria-hidden="true" class="ic"><use href="#i-double"/></svg>Fixed</div><strong>{{.Fixed}}</strong></div>
-      <div class="metric grey"><div><svg aria-hidden="true" class="ic"><use href="#i-question"/></svg>Unverified</div><strong>{{.Unknown}}</strong></div>
-      <div class="metric gold"><div><svg aria-hidden="true" class="ic"><use href="#i-warning"/></svg>Warnings & waivers</div><strong>{{.Warnings}}</strong></div>
+      <div class="metric total"><div><svg aria-hidden="true" class="ic"><use href="#i-globe"/></svg>{{t "URLs checked"}}</div><strong>{{.Received}}<small> / {{.Cases}}</small></strong></div>
+      <div class="metric red"><div><svg aria-hidden="true" class="ic"><use href="#i-stop"/></svg>{{t "Blockers"}}</div><strong>{{.Blockers}}</strong></div>
+      <div class="metric green"><div><svg aria-hidden="true" class="ic"><use href="#i-double"/></svg>{{t "Fixed"}}</div><strong>{{.Fixed}}</strong></div>
+      <div class="metric grey"><div><svg aria-hidden="true" class="ic"><use href="#i-question"/></svg>{{t "Unverified"}}</div><strong>{{.Unknown}}</strong></div>
+      <div class="metric gold"><div><svg aria-hidden="true" class="ic"><use href="#i-warning"/></svg>{{t "Warnings & waivers"}}</div><strong>{{.Warnings}}</strong></div>
     </div>
   </section>
-  {{with .Notes}}<section class="card notes" aria-label="Closed staging"><svg aria-hidden="true" class="ic"><use href="#i-clock"/></svg><div><strong>Closed staging</strong>{{range .}} <span>{{.}}</span>{{end}}</div></section>{{end}}
-  <div class="section-head">
-    <h2>Check results <span class="number">{{len .Rows}}</span></h2>
-    <button class="plain" id="info"><svg aria-hidden="true" class="ic"><use href="#i-info"/></svg>Run details</button>
+  {{with .Notes}}<section class="card notes" aria-label="{{t "Closed staging"}}"><svg aria-hidden="true" class="ic"><use href="#i-clock"/></svg><div><strong>{{t "Closed staging"}}</strong>{{range .}} <span>{{say .}}</span>{{end}}</div></section>{{end}}
+  {{with .Fixes}}<div class="section-head">
+    <h2>{{t "What to fix"}} <span class="number">{{len .}}</span></h2>
+    <button class="plain" id="copyfixes"><svg aria-hidden="true" class="ic"><use href="#i-copy"/></svg>{{t "Copy the list"}}</button>
   </div>
-  <section class="card panel" aria-label="Check results">
+  <section class="card fixes" aria-label="{{t "What to fix"}}">
+    {{range .}}<article>
+      <div class="fix-head"><h3>{{.Title}} <span class="number">{{len .Items}}</span></h3><span class="badge {{.Level}}">{{level .Level}}</span></div>
+      <p>{{.Advice}}</p>
+      <ul>{{range .Shown}}{{template "fix-item" .}}{{end}}</ul>
+      {{with .Rest}}<details><summary>{{t "Show %d more" (len .)}}<svg aria-hidden="true" class="ic caret"><use href="#i-down"/></svg></summary><ul>{{range .}}{{template "fix-item" .}}{{end}}</ul></details>{{end}}
+    </article>{{end}}
+  </section>{{end}}
+  <div class="section-head">
+    <h2>{{t "Check results"}} <span class="number">{{len .Rows}}</span></h2>
+    <button class="plain" id="info"><svg aria-hidden="true" class="ic"><use href="#i-info"/></svg>{{t "Run details"}}</button>
+  </div>
+  <section class="card panel" aria-label="{{t "Check results"}}">
     <div class="tools">
-      <div class="tabs" role="group" aria-label="Quick filters">
-        <button data-tab="all" aria-pressed="true">All checks</button>
-        <button data-tab="block" aria-pressed="false">Blocking <span>{{.Blockers}}</span></button>
-        <button data-tab="fixed" aria-pressed="false">Fixed <span>{{.Fixed}}</span></button>
-        <button data-tab="unknown" aria-pressed="false">Unverified <span>{{.Unknown}}</span></button>
+      <div class="tabs" role="group" aria-label="{{t "Quick filters"}}">
+        <button data-tab="all" aria-pressed="true">{{t "All checks"}}</button>
+        <button data-tab="block" aria-pressed="false">{{t "Blocking"}} <span>{{.Blockers}}</span></button>
+        <button data-tab="fixed" aria-pressed="false">{{t "Fixed"}} <span>{{.Fixed}}</span></button>
+        <button data-tab="unknown" aria-pressed="false">{{t "Unverified"}} <span>{{.Unknown}}</span></button>
       </div>
       <div class="controls">
-        <label class="search"><svg aria-hidden="true" class="ic"><use href="#i-search"/></svg><input type="search" id="q" aria-label="Search URLs, rules and evidence" placeholder="Search URLs, rules…"><kbd>/</kbd></label>
-        <button class="bordered" id="filter" aria-controls="filters" aria-expanded="false"><svg aria-hidden="true" class="ic"><use href="#i-sliders"/></svg>Filters<span id="filterCount" hidden></span></button>
+        <label class="search"><svg aria-hidden="true" class="ic"><use href="#i-search"/></svg><input type="search" id="q" aria-label="{{t "Search URLs, rules and evidence"}}" placeholder="{{t "Search URLs, rules…"}}"><kbd>/</kbd></label>
+        <button class="bordered" id="filter" aria-controls="filters" aria-expanded="false"><svg aria-hidden="true" class="ic"><use href="#i-sliders"/></svg>{{t "Filters"}}<span id="filterCount" hidden></span></button>
         <div class="popover" id="filters" hidden>
-          <div class="filter-head"><strong>Filter checks</strong><button id="reset" class="plain">Reset all</button></div>
-          <label>Decision<select id="decision"><option value="">All decisions</option></select></label>
-          <label>Rule<select id="rules"><option value="">All rules</option></select></label>
-          <label>Page type<select id="roles"><option value="">All page types</option></select></label>
-          <label>Change<select id="changes"><option value="">All changes</option></select></label>
-          <button class="primary" id="apply">Show results</button>
+          <div class="filter-head"><strong>{{t "Filter checks"}}</strong><button id="reset" class="plain">{{t "Reset all"}}</button></div>
+          <label>{{t "Decision"}}<select id="decision"><option value="">{{t "All decisions"}}</option></select></label>
+          <label>{{t "Rule"}}<select id="rules"><option value="">{{t "All rules"}}</option></select></label>
+          <label>{{t "Page type"}}<select id="roles"><option value="">{{t "All page types"}}</option></select></label>
+          <label>{{t "Change"}}<select id="changes"><option value="">{{t "All changes"}}</option></select></label>
+          <button class="primary" id="apply">{{t "Show results"}}</button>
         </div>
       </div>
     </div>
     <div id="active" hidden></div>
-    <div class="labels row"><span>Decision</span><span>URL / Case</span><span>Rule</span><span>Change</span></div>
+    <div class="labels row"><span>{{t "Decision"}}</span><span>{{t "URL / Case"}}</span><span>{{t "Rule"}}</span><span>{{t "Change"}}</span></div>
     <div id="results"></div>
-    <div id="empty" hidden><svg aria-hidden="true" class="ic"><use href="#i-search"/></svg><strong>No matching checks</strong><span>Try another search or clear the filters.</span><button class="bordered" id="clear">Clear filters</button></div>
-    <noscript>Open result.json to inspect the checks, or enable JavaScript for this local report.</noscript>
-    <nav aria-label="Check pages"><span id="count" role="status"></span><div class="pages"><button class="bordered" id="prev" aria-label="Previous page"><svg aria-hidden="true" class="ic"><use href="#i-left"/></svg></button><span id="page"></span><button class="bordered" id="next" aria-label="Next page"><svg aria-hidden="true" class="ic"><use href="#i-right"/></svg></button></div></nav>
+    <div id="empty" hidden><svg aria-hidden="true" class="ic"><use href="#i-search"/></svg><strong>{{t "No matching checks"}}</strong><span>{{t "Try another search or clear the filters."}}</span><button class="bordered" id="clear">{{t "Clear filters"}}</button></div>
+    <noscript>{{t "Open result.json to inspect the checks, or enable JavaScript for this local report."}}</noscript>
+    <nav aria-label="{{t "Check pages"}}"><span id="count" role="status"></span><div class="pages"><button class="bordered" id="prev" aria-label="{{t "Previous page"}}"><svg aria-hidden="true" class="ic"><use href="#i-left"/></svg></button><span id="page"></span><button class="bordered" id="next" aria-label="{{t "Next page"}}"><svg aria-hidden="true" class="ic"><use href="#i-right"/></svg></button></div></nav>
   </section>
-  <footer><div><svg aria-hidden="true" class="ic"><use href="#i-layers"/></svg><span>{{.Cases}} of {{.Inventory}} URLs selected</span><i></i>{{.Requests}} HTTP requests<i></i>{{.Regressions}} new violations</div><span id="proof" data-verified="{{.Verified}}">{{if .Verified}}<svg aria-hidden="true" class="ic"><use href="#i-verified"/></svg>Both builds verified{{else}}<svg aria-hidden="true" class="ic"><use href="#i-info"/></svg>{{if or .Build .BaselineBuild}}Diagnostic only · No verified approval{{else}}Compared without build IDs{{end}}{{end}}</span></footer>
+  <footer><div><svg aria-hidden="true" class="ic"><use href="#i-layers"/></svg><span>{{t "%d of %d URLs selected" .Cases .Inventory}}</span><i></i>{{t "%d HTTP requests" .Requests}}<i></i>{{t "%d new violations" .Regressions}}</div><span id="proof" data-verified="{{.Verified}}">{{if .Verified}}<svg aria-hidden="true" class="ic"><use href="#i-verified"/></svg>{{t "Both builds verified"}}{{else}}<svg aria-hidden="true" class="ic"><use href="#i-info"/></svg>{{if or .Build .BaselineBuild}}{{t "Diagnostic only · No verified approval"}}{{else}}{{t "Compared without build IDs"}}{{end}}{{end}}</span></footer>
 </main>
 <dialog id="run" aria-labelledby="run-title">
-  <div class="dialog-head"><h2 id="run-title">Run details</h2><button class="plain square" id="close" aria-label="Close run details"><svg aria-hidden="true" class="ic"><use href="#i-x"/></svg></button></div>
+  <div class="dialog-head"><h2 id="run-title">{{t "Run details"}}</h2><button class="plain square" id="close" aria-label="{{t "Close run details"}}"><svg aria-hidden="true" class="ic"><use href="#i-x"/></svg></button></div>
   <dl>
-    <dt>Decision</dt><dd>{{.Verdict}}</dd>
-    <dt>Reason</dt><dd>{{.Reason}}</dd>
-    <dt>Profile</dt><dd>{{.Profile}}</dd>
-    <dt>Generated</dt><dd>{{.Time}}</dd>
-    <dt>Production</dt><dd>{{.BaselineReceived}} / {{.Cases}} responses · {{if .BaselineVerified}}Verified{{else}}Unverified{{end}}</dd>
-    <dt>Candidate</dt><dd>{{.Received}} / {{.Cases}} responses · {{if .CandidateVerified}}Verified{{else}}Unverified{{end}}</dd>
-    <dt>New violations</dt><dd>{{.Regressions}}</dd>
-    <dt>Plan hash</dt><dd><code id="hash">{{.PlanHash}}</code> <button class="plain square" id="copyhash" aria-label="Copy plan hash"><svg aria-hidden="true" class="ic"><use href="#i-copy"/></svg></button></dd>
+    <dt>{{t "Decision"}}</dt><dd>{{t .Verdict}}</dd>
+    <dt>{{t "Reason"}}</dt><dd>{{say .Reason}}</dd>
+    <dt>{{t "Profile"}}</dt><dd>{{.Profile}}</dd>
+    <dt>{{t "Generated"}}</dt><dd>{{.Time}}</dd>
+    <dt>{{t "Production"}}</dt><dd>{{t "%d / %d responses" .BaselineReceived .Cases}} · {{if .BaselineVerified}}{{t "Verified"}}{{else}}{{t "Unverified"}}{{end}}</dd>
+    <dt>{{t "Candidate"}}</dt><dd>{{t "%d / %d responses" .Received .Cases}} · {{if .CandidateVerified}}{{t "Verified"}}{{else}}{{t "Unverified"}}{{end}}</dd>
+    <dt>{{t "New violations"}}</dt><dd>{{.Regressions}}</dd>
+    <dt>{{t "Plan hash"}}</dt><dd><code id="hash">{{.PlanHash}}</code> <button class="plain square" id="copyhash" aria-label="{{t "Copy plan hash"}}"><svg aria-hidden="true" class="ic"><use href="#i-copy"/></svg></button></dd>
   </dl>
-  <details class="license"><summary>Inter font license</summary><pre>{{template "Inter-OFL.txt"}}</pre></details>
+  <details class="license"><summary>{{t "Inter font license"}}</summary><pre>{{template "Inter-OFL.txt"}}</pre></details>
 </dialog>
 <div id="toast" role="status" hidden></div>
 <script>
+const lang = {{lang}}, words = {{words}};
 const data = {{.Rows}} || [];
-const report = {code:{{.Code}}, verdict:{{.Verdict}}, profile:{{.Profile}}, blockers:{{.Blockers}}, unknown:{{.Unknown}}, fixed:{{.Fixed}}, warnings:{{.Warnings}}, build:{{.Build}}, baseline:{{.BaselineBuild}}, verified:{{.Verified}}, closed:{{if .Notes}}true{{else}}false{{end}}, deferred:{{.Deferred}}, reason:{{.Reason}}};
+const report = {code:{{.Code}}, verdict:{{.Verdict}}, profile:{{.Profile}}, blockers:{{.Blockers}}, unknown:{{.Unknown}}, fixed:{{.Fixed}}, warnings:{{.Warnings}}, build:{{.Build}}, baseline:{{.BaselineBuild}}, verified:{{.Verified}}, closed:{{if .Notes}}true{{else}}false{{end}}, deferred:{{.Deferred}}, reason:{{.Reason}}, explained:{{say .Reason}}, fixes:{{.FixList}}};
 {{template "interactions.js"}}
 </script>
 </body>
 </html>
+{{define "fix-item"}}<li><code>{{.URL}}</code>{{if or .Now .Want}}<small>{{if .Now}}<span>{{t "now"}} <b>{{.Now}}</b></span>{{end}}{{if .Want}}<span>{{t "should be"}} <b>{{.Want}}</b></span>{{end}}</small>{{end}}</li>{{end}}

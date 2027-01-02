@@ -12,6 +12,8 @@ A product team needs to fix eight variant canonicals. Seven now point at the rig
 
 [Download](https://github.com/igor-zatochniy/seo-release-guard/releases/latest) · [Start with a new site](#start-with-a-new-site) · [Watch the demo](docs/releases/v1.0.6/demo.gif) · [Run it locally](#run-the-demo) · [Write a policy](docs/policy.md) · [Protect a deployment](docs/github-actions.md) · [Design and tests](docs/design.md)
 
+**Next release, v1.2.0:** [a redirect table as input](#when-addresses-change), a list of fixes in every report, reports in Ukrainian and 300 pages by default. Build from source to use them today.
+
 **New in v1.1.0:** [a contract from one command and checks of closed staging](#start-with-a-new-site). Upgrading? Update the browser adapter and capture fresh snapshots. See the [upgrade notes](docs/github-actions.md#upgrading-to-110).
 
 ## Run the demo
@@ -27,7 +29,7 @@ go build -trimpath -o seo-guard ./cmd/seo-guard
 
 The second command intentionally returns **1**. Open `out/partial/report.html` locally. The first blocker opens automatically so you can compare the production and candidate canonicals with the expected parent. On Windows build with `-o seo-guard.exe` and run `.\seo-guard.exe`.
 
-The report works offline as a single HTML file. Choose **Blocking** or **Fixed**, press `/` to search for a SKU, or filter by rule, decision, page type and change. **Export** saves every matching check to CSV, prints the current page or copies a summary. **Run details** shows the verification status and plan hash. Use the moon icon to switch to dark mode.
+The report works offline as a single HTML file. **What to fix** groups the findings by cause and says what to change. **Copy the list** puts it into a task or a message, and the same text is saved as `fixes.txt`. Below it, choose **Blocking** or **Fixed**, press `/` to search for a SKU, or filter by rule, decision, page type and change. **Export** saves every matching check to CSV, prints the current page or copies a summary. **Run details** shows the verification status and plan hash. Use the moon icon to switch to dark mode.
 
 ```sh
 ./seo-guard demo --scenario fixed --out out/fixed
@@ -67,7 +69,7 @@ The scanner requests a reviewed inventory. Removing a variant from sitemap and n
 ./seo-guard init --production https://shop.example --config client/guard.yaml
 ```
 
-It selects up to 200 pages across page types (`--pages` changes that), opens each one once and saves a contract with four rules: status, canonical, robots.txt and indexing. Pages that the live site does not serve with HTTP 200 are left out and listed. If the live site already breaks a rule somewhere, old defects stay warnings and only new ones block the release. Read the result before the first check and add the pages that matter most.
+It selects up to 300 pages across page types (`--pages` changes that), opens each one once and saves a contract with four rules: status, canonical, robots.txt and indexing. Pages that the live site does not serve with HTTP 200 are left out and listed. If the live site already breaks a rule somewhere, old defects stay warnings and only new ones block the release. Read the result before the first check and add the pages that matter most.
 
 Staging sites are often closed to crawlers. Declare that, and Guard checks them anyway:
 
@@ -86,6 +88,28 @@ After the release, compare the public site with the snapshot of the old one:
 ![Thirteen blockers found on a staging site that robots.txt closes](docs/releases/v1.1.0/staging.png)
 
 [How closed staging is judged](docs/policy.md#closed-staging)
+
+### When addresses change
+
+Give `init` the table of old and new addresses that every migration has:
+
+```sh
+./seo-guard init --production https://shop.example --config client/guard.yaml --redirects old-new.csv
+```
+
+```csv
+Old URL,New URL
+https://shop.example/blog/firing/,https://shop.example/guides/firing/
+/delivery-and-payment/,/delivery/
+```
+
+Every row is checked: the old address must answer with a 301 straight to the new one, and the new page must open and be indexable. Use `--redirect-status 308` for platforms such as Next.js. Guard also reads the table critically. Loops, chains, duplicate rows, dead old addresses and pages that the table forgot go to `redirects-review.csv`.
+
+[Accepted tables and how rows are judged](docs/policy.md#redirect-table)
+
+### Reports in Ukrainian
+
+Add `--lang uk` to `check`, `replay`, `demo` or `init`. The report, `fixes.txt` and the review of the redirect table switch to Ukrainian. `result.json`, `summary.md` and exit codes stay the same for automation.
 
 ## Check your deployment
 

@@ -11,6 +11,7 @@ Two independent collectors visit the same cases. Each collector applies its own 
 | baseline.json, candidate.json | Scoped facts, collection time, plan digest, build, origin and map coverage |
 | result.json | Rows with before, expected, actual, decision, classification and supporting evidence |
 | report.html | Self-contained searchable evidence with filters and pagination |
+| fixes.txt | What to fix, grouped by cause, in the language of the report. Absent when nothing needs attention |
 | summary.md | Short Markdown summary |
 
 Use a unique artifact directory per run. Only trust results from the current successful invocation. The plan digest identifies compatible inputs. It does not authenticate externally supplied files.
@@ -41,7 +42,9 @@ The browser suite in `e2e/verify.cjs` checks all four exit codes, intended canon
 
 ## Offline report
 
-The Go binary embeds the report template, styles, SVG artwork, JavaScript and the Latin variable [Inter](https://fontsource.org/fonts/inter) font from `@fontsource-variable/inter` 6.0.1. The [SIL Open Font License](../internal/guard/report/Inter-OFL.txt) is also available under **Run details** in each report. Opening the report requires no server, CDN or network connection.
+The Go binary embeds the report template, styles, SVG artwork, JavaScript and the Latin variable [Inter](https://fontsource.org/fonts/inter) font from `@fontsource-variable/inter` 6.0.1. Ukrainian reports add the Cyrillic subset from 6.0.3. The [SIL Open Font License](../internal/guard/report/Inter-OFL.txt) is also available under **Run details** in each report. Opening the report requires no server, CDN or network connection.
+
+Translations live in `internal/guard/words_uk.go`. A test reads the template, the script and the collectors, so a new phrase without a translation fails the build. `result.json` and `summary.md` use the original values and never depend on the language.
 
 The HTML view groups blockers and unverified checks first, then prioritizes fixes within each decision. This leaves the original JSON order and release decision intact. The table renders 50 rows at a time. CSV export includes every filtered page, while printing covers the visible page. Treat exported reports as build artifacts because they may contain URLs and observed values.
 

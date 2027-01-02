@@ -45,7 +45,10 @@ function demo(scenario,code,ui=true){
  assert.equal(mixed.CandidateVerified,false);
  await require('./evidence.cjs')(exe,dir);
  const ref=path.join(dir,'partial');
- run(1,'replay','--require-ui','--config',policy,'--baseline',path.join(ref,'baseline.json'),'--snapshot',path.join(ref,'candidate.json'),'--out',path.join(dir,'replay'));
+ const replay=['replay','--require-ui','--config',policy,'--baseline',path.join(ref,'baseline.json'),'--snapshot',path.join(ref,'candidate.json')];
+ run(1,...replay,'--out',path.join(dir,'replay'));
+ run(1,...replay,'--lang','uk','--out',path.join(dir,'uk'));
+ assert.equal(fs.readFileSync(path.join(dir,'uk/result.json'),'utf8'),fs.readFileSync(path.join(dir,'replay/result.json'),'utf8'));
  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'replay/result.json'))).Rows,partial.Rows);
  assert.match(run(0,'explain','--case','sencha-uk-S100','--result',path.join(ref,'result.json')),/SKU-CAN-01/);
  const browser=await chromium.launch({headless:true,executablePath:process.env.GUARD_CHROME||undefined});
@@ -153,7 +156,21 @@ function demo(scenario,code,ui=true){
   assert.ok(await page.isHidden('.tools'));
   await openReport('replay','Release blocked','alert');
   assert.match(await page.textContent('#proof'),/Diagnostic only/);
+  assert.equal(await page.locator('.fixes article').count(),1);
+  await openReport('uk','Запуск зупинено','alert');
+  assert.equal(await page.evaluate(()=>Array.from(document.fonts).filter(f=>f.family==='Inter'&&f.status==='loaded').length),2);
+  assert.match(await page.innerText('.fixes'),/Canonical має вести на основну сторінку[\s\S]*має бути/);
+  await page.click('[data-tab=block]');
+  assert.match(await page.innerText('#results'),/Зупиняє запуск[\s\S]*Старий сайт[\s\S]*Новий сайт[\s\S]*Має бути/);
+  await page.click('#export');
+  const sheet=page.waitForEvent('download');
+  await page.click('#csv');
+  assert.match(fs.readFileSync(await (await sheet).path(),'utf8'),/^\uFEFF"?Рішення"?;[\s\S]*"зупиняє запуск";/);
+  for(const width of [1440,1100,930,768,600,412,320]){
+   await checkLayout(width);
+   assert.deepEqual(await page.evaluate(()=>Array.from(document.querySelectorAll('button,.badge,.metric>div')).filter(el=>el.clientWidth&&el.scrollWidth>el.clientWidth+1).map(el=>el.textContent.trim())),[]);
+  }
   assert.deepEqual(errors,[]);
-  console.log('Offline report · four verdicts, replay, filters, export, desktop + mobile · OK');
+  console.log('Offline report · four verdicts, replay, filters, export, Ukrainian, desktop + mobile · OK');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

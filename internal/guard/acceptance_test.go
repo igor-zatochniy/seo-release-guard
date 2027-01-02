@@ -179,7 +179,7 @@ func TestSnapshotReplayAndReport(t *testing.T) {
 	now := time.Now().UTC()
 	r := p.Evaluate(a, b, now)
 	dir := t.TempDir()
-	if e := r.Write(dir); e != nil {
+	if e := r.Write(dir, "en"); e != nil {
 		t.Fatal(e)
 	}
 	if e := guard.SaveJSON(filepath.Join(dir, "facts.json"), b); e != nil {
@@ -196,7 +196,7 @@ func TestSnapshotReplayAndReport(t *testing.T) {
 		t.Error("invalid snapshot accepted")
 	}
 	r.Rows[0].Actual = "</script><script>document.write(1)</script>"
-	if e := r.Write(dir); e != nil {
+	if e := r.Write(dir, "en"); e != nil {
 		t.Fatal(e)
 	}
 	data, e := os.ReadFile(filepath.Join(dir, "report.html"))

@@ -94,7 +94,7 @@ const closedRobots = "User-agent: *\nDisallow: /\n"
 func draft(t *testing.T, live shop) (*guard.Draft, *httptest.Server) {
 	t.Helper()
 	srv := live.start(t)
-	d, err := guard.NewDraft(t.Context(), srv.URL, nil, 50, options())
+	d, err := guard.NewDraft(t.Context(), srv.URL, nil, 50, guard.Moves{}, options())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestDraftSelection(t *testing.T) {
 	}
 	live := shop{robots: openRobots, maps: map[string][]string{"/category-sitemap.xml": {"/green/", "/black/", "/white/"}, "/product-sitemap.xml": products}}
 	srv := live.start(t)
-	d, err := guard.NewDraft(t.Context(), srv.URL, nil, 20, options())
+	d, err := guard.NewDraft(t.Context(), srv.URL, nil, 20, guard.Moves{}, options())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,7 @@ func TestDraftPrefersSectionsToFilters(t *testing.T) {
 	}
 	paths = append(paths, "/ru")
 	srv := shop{robots: "User-agent: *\n", maps: map[string][]string{"/sitemap.xml": paths}}.start(t)
-	d, err := guard.NewDraft(t.Context(), srv.URL, nil, 40, options())
+	d, err := guard.NewDraft(t.Context(), srv.URL, nil, 40, guard.Moves{}, options())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,14 +378,14 @@ func TestDraftExplainsUnusableSites(t *testing.T) {
 		"foreign sitemap": {shop{public: other.URL, robots: openRobots}.start(t).URL, "use that address"},
 		"closed site":     {shop{robots: closedRobots, maps: teaMaps}.start(t).URL, "closes the live site"},
 	} {
-		if _, err := guard.NewDraft(t.Context(), tc.origin, nil, 10, options()); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := guard.NewDraft(t.Context(), tc.origin, nil, 10, guard.Moves{}, options()); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if d, err := guard.NewDraft(t.Context(), other.URL, []string{"/product-sitemap.xml"}, 10, options()); err != nil || len(d.Plan.Cases) != 4 {
+	if d, err := guard.NewDraft(t.Context(), other.URL, []string{"/product-sitemap.xml"}, 10, guard.Moves{}, options()); err != nil || len(d.Plan.Cases) != 4 {
 		t.Errorf("explicit sitemap: %v", err)
 	}
-	if _, err := guard.NewDraft(t.Context(), other.URL, []string{"https://shop.example/map.xml"}, 10, options()); err == nil {
+	if _, err := guard.NewDraft(t.Context(), other.URL, []string{"https://shop.example/map.xml"}, 10, guard.Moves{}, options()); err == nil {
 		t.Error("sitemap outside the site accepted")
 	}
 }

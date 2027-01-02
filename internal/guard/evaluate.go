@@ -281,6 +281,12 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 	res.Verified = p.Policy.BuildHeader != "" && !missingBuild && res.BaselineReceived == res.Cases && res.Received == res.Cases && candidate.Closed == nil
 	waivedHTTP := make(map[string]bool)
 	needsEvidence := make(map[string]bool, len(p.Policy.Rules))
+	targets := make(map[string]bool)
+	for _, c := range p.Cases {
+		if c.Redirect != "" {
+			targets[c.Redirect] = true
+		}
+	}
 	for _, r := range p.Policy.Rules {
 		blocking := r.Mode != "observe" && r.Severity == "critical"
 		// A warning can require evidence without blocking known defects.
@@ -314,7 +320,11 @@ func (p *Plan) Evaluate(base, candidate Snapshot, now time.Time) Result {
 				row.Decision = "skip"
 				row.Change = "dependency"
 			case "pass":
-				if before.state == "fail" {
+				old := base.Pages[id].Status
+				if r.Check == "http" && (c.Status != 200 && old == 200 || targets[id] && (old == 404 || old == 410)) {
+					// A planned move is no repair of the old site.
+					row.Change = "allowed"
+				} else if before.state == "fail" {
 					row.Change = "fixed"
 					res.Fixed++
 				} else if before.state == "pass" && before.actual != after.actual {

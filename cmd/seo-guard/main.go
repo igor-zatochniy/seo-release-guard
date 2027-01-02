@@ -22,12 +22,13 @@ import (
 
 const usage = `SEO Release Guard
   seo-guard demo [--scenario partial|fixed|rollback|unchanged] [--out out]
-  seo-guard init --production URL [--config guard.yaml] [--pages 200] [--sitemap /sitemap.xml]
+  seo-guard init --production URL [--config guard.yaml] [--pages 300] [--sitemap /sitemap.xml] [--redirects old-new.csv]
   seo-guard validate|plan --config guard.yaml
   seo-guard check --config guard.yaml --production URL --candidate URL [--build ID --baseline-build ID]
   seo-guard check --config guard.yaml --baseline FILE --candidate URL [--build ID]
   seo-guard check ... --staging-closed   when robots.txt or noindex closes the preview on purpose
   seo-guard replay --config guard.yaml --baseline FILE --snapshot FILE
+  seo-guard check|replay|demo|init ... --lang uk   report and lists for the client in Ukrainian
   seo-guard explain --result out/result.json --case CASE
   seo-guard version
 
@@ -92,14 +93,17 @@ func run(ctx context.Context, args []string) (int, error) {
 	saved := f.String("baseline", "", "saved baseline JSON")
 	snapshot := f.String("snapshot", "", "candidate snapshot for offline replay")
 	age := f.Duration("max-age", 24*time.Hour, "maximum baseline age for check")
-	deadline := f.Duration("deadline", 3*time.Minute, "total scan deadline")
+	deadline := f.Duration("deadline", 0, "total scan deadline (default: 3 minutes, more for a large catalog)")
 	strict := f.Bool("require-ui", false, "promote variant_ui checks to mandatory")
 	scenario := f.String("scenario", "partial", "demo scenario: "+strings.Join(fixture.Scenarios, ", "))
 	file := f.String("result", "out/result.json", "saved report for explain")
 	id := f.String("case", "", "inventory ID to explain")
-	pages := f.Int("pages", 200, "init: most pages to select from the sitemap")
+	pages := f.Int("pages", 300, "init: most pages to select from the sitemap")
 	sitemap := f.String("sitemap", "", "init: sitemap path, several separated by commas (default: from robots.txt)")
+	table := f.String("redirects", "", "init: CSV with an old and a new address in each row")
+	moveStatus := f.Int("redirect-status", 301, "init: expected redirect code, for example 308 for Next.js")
 	force := f.Bool("force", false, "init: replace an existing contract")
+	lang := f.String("lang", "en", "report language: "+strings.Join(guard.Languages, ", "))
 	o := guard.Defaults()
 	f.BoolVar(&o.Local, "local", false, "only allow literal loopback origins")
 	f.BoolVar(&o.AmbiguousHeaders, "ambiguous-headers", false, "treat preview header noindex as unattributed")
@@ -118,18 +122,18 @@ func run(ctx context.Context, args []string) (int, error) {
 	if f.NArg() != 0 {
 		return 3, errors.New("unexpected positional argument")
 	}
+	if !slices.Contains(guard.Languages, *lang) {
+		return 3, fmt.Errorf("the report language must be one of: %s", strings.Join(guard.Languages, ", "))
+	}
+	if *deadline < 0 {
+		return 3, errors.New("deadline must be positive")
+	}
 	if cmd == "init" {
 		if *prod == "" {
 			return 3, errors.New("init needs --production with the address of the live site")
 		}
-		budget := *deadline
-		custom := false
-		f.Visit(func(v *flag.Flag) { custom = custom || v.Name == "deadline" })
-		if !custom {
-			budget = scanTime(*pages, o.RPS)
-		}
 		o.Authorization = os.Getenv("SEO_GUARD_PRODUCTION_AUTH")
-		return initContract(ctx, *prod, *config, *sitemap, *pages, *force, budget, o)
+		return initContract(ctx, *prod, *config, *sitemap, *table, *lang, *moveStatus, *pages, *force, *deadline, o)
 	}
 	if cmd == "explain" {
 		var r guard.Result
@@ -189,8 +193,8 @@ func run(ctx context.Context, args []string) (int, error) {
 			Pages []entry
 		}{p.Hash, entries})
 	}
-	if *deadline <= 0 {
-		return 3, errors.New("deadline must be positive")
+	if *deadline == 0 {
+		*deadline = scanTime(len(p.Cases), o.RPS)
 	}
 	ctx, cancel := context.WithTimeout(ctx, *deadline)
 	defer cancel()
@@ -304,7 +308,7 @@ func run(ctx context.Context, args []string) (int, error) {
 	if cmd == "replay" {
 		result.Verified = false
 	}
-	if err = result.Write(*dir); err != nil {
+	if err = result.Write(*dir, *lang); err != nil {
 		return 3, err
 	}
 	fmt.Print(result.Summary())
@@ -312,5 +316,8 @@ func run(ctx context.Context, args []string) (int, error) {
 		fmt.Println("robots.txt closes this candidate. If that is on purpose, repeat the check with --staging-closed.")
 	}
 	fmt.Println("Report:", filepath.Join(*dir, "report.html"))
+	if _, err = os.Stat(filepath.Join(*dir, guard.FixFile)); err == nil {
+		fmt.Println("What to fix:", filepath.Join(*dir, guard.FixFile))
+	}
 	return result.Code, nil
 }

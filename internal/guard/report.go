@@ -16,21 +16,43 @@ import (
 //go:embed report.html report/*
 var reportFiles embed.FS
 
-var reportTemplate = loadReport()
+var reportTemplates = map[string]*template.Template{"en": loadReport("en"), "uk": loadReport("uk")}
 
-func loadReport() *template.Template {
-	font, err := reportFiles.ReadFile("report/inter.woff2")
-	if err != nil {
-		panic(err)
+func loadReport(lang string) *template.Template {
+	face := func(file, extra string) template.CSS {
+		font, err := reportFiles.ReadFile("report/" + file)
+		if err != nil {
+			panic(err)
+		}
+		return template.CSS(`@font-face{font-family:Inter;src:url(data:font/woff2;base64,` +
+			base64.StdEncoding.EncodeToString(font) + `) format("woff2");font-weight:100 900;font-display:swap` + extra + `}`)
 	}
-	// Only the bundled font is trusted CSS. All scan values still pass
+	// Only the bundled fonts are trusted CSS. All scan values still pass
 	// through html/template's contextual escaping.
-	face := template.CSS(`@font-face{font-family:Inter;src:url(data:font/woff2;base64,` +
-		base64.StdEncoding.EncodeToString(font) + `) format("woff2");font-weight:100 900;font-display:swap}`)
+	fonts := face("inter.woff2", "")
+	words := map[string]string{}
+	if lang == "uk" {
+		fonts += face("inter-cyrillic.woff2", ";unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116")
+		words = ukrainian
+	}
 	return template.Must(template.New("report.html").Funcs(template.FuncMap{
-		"fontFace": func() template.CSS { return face },
+		"lang":     func() string { return lang },
+		"fontFace": func() template.CSS { return fonts },
+		"words":    func() map[string]string { return words },
+		"t": func(text string, values ...any) string {
+			if len(values) == 0 {
+				return word(lang, text)
+			}
+			return fmt.Sprintf(word(lang, text), values...)
+		},
+		"say":   func(text string) string { return evidence(lang, text) },
+		"title": func(key string) []string { return strings.Split(word(lang, key), "|") },
+		"level": func(name string) string { return word(lang, levels[name]) },
 	}).ParseFS(reportFiles, "report.html", "report/*.css", "report/*.svg", "report/*.js", "report/*.txt"))
 }
+
+// FixFile holds the list of fixes next to the report.
+const FixFile = "fixes.txt"
 
 func atomicWrite(path string, b []byte) error {
 	f, e := os.CreateTemp(filepath.Dir(path), ".guard-*")
@@ -56,7 +78,7 @@ func SaveJSON(file string, v any) error {
 	return atomicWrite(file, append(b, '\n'))
 }
 func ReadJSON(file string, dst any) error {
-	b, e := readFile(file, 256<<20)
+	b, e := ReadFile(file, 256<<20)
 	if e != nil {
 		return e
 	}
@@ -86,7 +108,13 @@ func (r Result) comment() string {
 	return b.String() + "\n\nSee the workflow artifact for the full URL report.\n"
 }
 
-func (r Result) Write(dir string) error {
+// Write saves the report for people in the given language, and the summary and
+// the full result for programs, which never depend on it.
+func (r Result) Write(dir, lang string) error {
+	page := reportTemplates[lang]
+	if page == nil {
+		return fmt.Errorf("the report language must be one of: %s", strings.Join(Languages, ", "))
+	}
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return e
 	}
@@ -99,9 +127,26 @@ func (r Result) Write(dir string) error {
 		}
 		return rows[i].Change == "fixed" && rows[j].Change != "fixed"
 	})
-	report := r
+	report := struct {
+		Result
+		Fixes   []Fix
+		FixList string
+	}{r, r.Fixes(lang), r.FixList(lang)}
+	for i := range rows {
+		row := &rows[i]
+		row.Expected, row.Before, row.Actual, row.Evidence = evidence(lang, row.Expected), evidence(lang, row.Before), evidence(lang, row.Actual), evidence(lang, row.Evidence)
+	}
 	report.Rows = rows
-	if e := reportTemplate.Execute(&b, report); e != nil {
+	if e := page.Execute(&b, report); e != nil {
+		return e
+	}
+	// An empty list must not leave the fixes of an earlier run behind.
+	list := filepath.Join(dir, FixFile)
+	if report.FixList == "" {
+		if e := os.Remove(list); e != nil && !os.IsNotExist(e) {
+			return e
+		}
+	} else if e := atomicWrite(list, []byte("\ufeff"+strings.ReplaceAll(report.FixList, "\n", "\r\n"))); e != nil {
 		return e
 	}
 	if e := atomicWrite(filepath.Join(dir, "report.html"), b.Bytes()); e != nil {

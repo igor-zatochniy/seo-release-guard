@@ -1,4 +1,5 @@
 'use strict';
+const t = text => words[text] || text;
 const byId = id => document.getElementById(id);
 const make = (tag, text, cls) => {
   const item = document.createElement(tag);
@@ -46,26 +47,33 @@ const decisions = {
   warning:['Warning','warning'], waived:['Waived','verified'], skip:['Skipped','minus'],
   deferred:['After release','clock']
 };
-const plural = (n,word) => n+' '+word+(n === 1?'':'s');
+const few = lang==='uk' && new Intl.PluralRules('uk');
+const plural = (n,noun) => {
+  if (!few) return n+' '+noun+(n === 1?'':'s');
+  const forms=t(noun).split('|');
+  return n+' '+forms[{one:0,few:1}[few.select(n)] ?? 2];
+};
+// A sentence can need its number in another place.
+const counted = (text,n,noun) => t(text).replace('{n}',plural(n,noun));
 const capitalize = text => text.charAt(0).toUpperCase() + text.slice(1);
 const topRow = data[0];
 const selfCanonical = row => row && row.Check==='canonical' && row.Role==='variant' &&
   row.Actual===row.URL && !row.Expected.endsWith(row.Actual) && row.State==='fail';
 function reason() {
-  if (report.code === 3) return capitalize(report.reason)+'.';
+  if (report.code === 3) return capitalize(report.explained)+'.';
   if (report.code === 2) {
-    if (report.reason !== 'missing mandatory evidence') return capitalize(report.reason)+'.';
-    return plural(report.unknown,'required check')+' could not be verified. Review the missing evidence.';
+    if (report.reason !== 'missing mandatory evidence') return capitalize(report.explained)+'.';
+    return counted('{n} could not be verified. Review the missing evidence.',report.unknown,'required check');
   }
-  if (report.code === 0 && report.closed) return 'No blockers on closed staging. Repeat the check on the live site right after the release.';
-  if (report.code === 1 && !report.verified) return plural(report.blockers,'critical check')+' failed. Fix the blocking checks before the release.';
+  if (report.code === 0 && report.closed) return t('No blockers on closed staging. Repeat the check on the live site right after the release.');
+  if (report.code === 1 && !report.verified) return counted('{n} failed. Fix the blocking checks before the release.',report.blockers,'critical check');
   // Without build IDs there is no approval to miss, only a comparison of two sites.
-  if (!report.verified && (report.build || report.baseline)) return 'Diagnostic result only. Release approval requires two verified builds.';
-  if (report.code === 0) return 'All required checks passed.'+
-    (report.fixed ? ' '+plural(report.fixed,'previous issue')+' resolved.' : '')+
-    (report.warnings ? ' '+plural(report.warnings,'advisory finding')+' to review.' : '');
-  if (report.blockers === 1 && selfCanonical(topRow)) return 'One variant still points to itself instead of its parent product.';
-  return plural(report.blockers,'critical check')+' failed. Review the blocking checks before deployment.';
+  if (!report.verified && (report.build || report.baseline)) return t('Diagnostic result only. Release approval requires two verified builds.');
+  if (report.code === 0) return t('All required checks passed.')+
+    (report.fixed ? ' '+counted('{n} resolved.',report.fixed,'previous issue') : '')+
+    (report.warnings ? ' '+counted('{n} to review.',report.warnings,'advisory finding') : '');
+  if (report.blockers === 1 && selfCanonical(topRow)) return t('One variant still points to itself instead of its parent product.');
+  return counted('{n} failed. Review the blocking checks before deployment.',report.blockers,'critical check');
 }
 byId('reason').textContent=reason();
 const timestamp=document.querySelector('time');
@@ -73,7 +81,7 @@ const date=new Date(timestamp.dateTime);
 if (!Number.isNaN(+date)) {
   timestamp.title=timestamp.dateTime;
   timestamp.querySelector('span').textContent =
-    new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(date)+
+    new Intl.DateTimeFormat(lang==='uk'?'uk':'en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(date)+
     '  ·  '+date.toISOString().slice(11,16)+' UTC';
 }
 document.querySelectorAll('.metric strong,.tabs span').forEach(item=>{
@@ -123,7 +131,7 @@ document.addEventListener('keydown',event=>{
 byId('theme').onclick=()=>{
   const dark=document.documentElement.dataset.theme!=='dark';
   document.documentElement.dataset.theme=dark?'dark':'light';
-  const name=dark?'Use light theme':'Use dark theme';
+  const name=t(dark?'Use light theme':'Use dark theme');
   byId('theme').title=name;
   byId('theme').setAttribute('aria-label',name);
 };
@@ -152,16 +160,17 @@ async function copy(text,button) {
     temp.select();
     let ok=false;
     try {ok=document.execCommand('copy')} finally {temp.remove()}
-    if(!ok) {window.prompt('Copy this value',text);return}
+    if(!ok) {window.prompt(t('Copy this value'),text);return}
   }
   if(button){
     button.replaceChildren(icon('check'));
-    button.setAttribute('aria-label','Copied');
+    button.setAttribute('aria-label',t('Copied'));
     setTimeout(()=>{button.replaceChildren(icon('copy'));button.setAttribute('aria-label',button.title)},1800);
   }
-  if(!byId('run').open) toast('Copied to clipboard');
+  if(!byId('run').open) toast(t('Copied to clipboard'));
 }
-byId('copyhash').title='Copy plan hash';
+byId('copyhash').title=t('Copy plan hash');
+if(byId('copyfixes')) byId('copyfixes').onclick=()=>copy(report.fixes);
 byId('copyhash').onclick=()=>copy(byId('hash').textContent,byId('copyhash'));
 
 function valueBox(label,text,kind,symbol,highlightQuery=false) {
@@ -169,7 +178,7 @@ function valueBox(label,text,kind,symbol,highlightQuery=false) {
   const dt=make('dt');
   dt.append(icon(symbol),label);
   const dd=make('dd');
-  const code=make('code',text || 'Unavailable');
+  const code=make('code',text || t('Unavailable'));
   if(highlightQuery && text.includes('?')){
     const start=text.indexOf('?');
     code.textContent=text.slice(0,start);
@@ -179,7 +188,7 @@ function valueBox(label,text,kind,symbol,highlightQuery=false) {
   box.append(dt,dd);
   if(text){
     const button=make('button',undefined,'plain square');
-    button.title='Copy '+label.toLowerCase();
+    button.title=t('Copy')+(few?': ':' ')+label.toLowerCase();
     button.setAttribute('aria-label',button.title);
     button.append(icon('copy'));
     button.onclick=()=>copy(text,button);
@@ -194,19 +203,19 @@ function populate(article,row) {
   const style=row.State==='pass'?'good':row.State==='fail'?'bad':'';
   const removedQuery=row.Check==='canonical' && row.Change==='fixed' && row.Before.startsWith(row.Actual+'?');
   const highlight=selfCanonical(row);
-  comp.append(valueBox('Production',row.Before,'before','layers',removedQuery || (highlight && row.Before===row.Actual)),
-    valueBox('Candidate',row.Actual,'candidate '+style,style==='bad'?'stop':style==='good'?'circle':'question',highlight),
-    valueBox('Expected',row.Expected,'target','flag'));
+  comp.append(valueBox(t('Production'),row.Before,'before','layers',removedQuery || (highlight && row.Before===row.Actual)),
+    valueBox(t('Candidate'),row.Actual,'candidate '+style,style==='bad'?'stop':style==='good'?'circle':'question',highlight),
+    valueBox(t('Expected'),row.Expected,'target','flag'));
   detail.append(comp);
   if(row.State!=='pass' && row.Decision!=='skip'){
     const note=make('div',undefined,'note');
-    const hint=row.Decision==='deferred' ? 'Staging is closed on purpose, so this check waits for the live site.' : selfCanonical(row) ? 'Set the canonical URL to the parent product without the SKU query parameter.' :
-      row.Change==='no baseline' ? 'Check production access and collect the missing baseline evidence.' : hints[row.Check];
-    note.append(icon('bulb'),make('span',hint || 'Review the policy and compare both responses.'));
+    const hint=row.Decision==='deferred' ? t('Staging is closed on purpose, so this check waits for the live site.') : selfCanonical(row) ? t('Set the canonical URL to the parent product without the SKU query parameter.') :
+      row.Change==='no baseline' ? t('Check production access and collect the missing baseline evidence.') : t(hints[row.Check]);
+    note.append(icon('bulb'),make('span',hint || t('Review the policy and compare both responses.')));
     detail.append(note);
   }
   const extra=make('div',undefined,'evidence');
-  extra.append(make('span',row.Mode+' · '+row.Severity,'policy'));
+  extra.append(make('span',t(row.Mode)+' · '+t(row.Severity),'policy'));
   if(row.Evidence) extra.append(make('code',row.Evidence));
   detail.append(extra);
   article.append(detail);
@@ -215,13 +224,13 @@ function entry(row,expanded) {
   const article=make('details'),summary=make('summary',undefined,'row');
   const [label,glyph]=decisions[row.Decision]||['Other','info'];
   const badge=make('span',undefined,'badge '+row.Decision);
-  badge.append(icon(glyph),label);
+  badge.append(icon(glyph),t(label));
   const path=make('div',undefined,'path');
-  path.append(make('code',row.URL),make('small',row.Case+' · '+row.Role));
-  const rule=make('div',names[row.Check]||row.Check,'rule');
+  path.append(make('code',row.URL),make('small',row.Case+' · '+t(row.Role)));
+  const rule=make('div',t(names[row.Check]||row.Check),'rule');
   rule.append(make('small',row.Rule));
   const change=make('span',undefined,'delta '+row.Change);
-  change.append(icon(({fixed:'double',regression:'bolt',existing:'clock',stable:'minus',allowed:'check'})[row.Change]||'info'),capitalize(row.Change));
+  change.append(icon(({fixed:'double',regression:'bolt',existing:'clock',stable:'minus',allowed:'check'})[row.Change]||'info'),capitalize(t(row.Change)));
   const caret=icon('down');
   caret.classList.add('caret');
   summary.append(badge,path,rule,change,caret);
@@ -235,7 +244,7 @@ const fields={decision:'Decision',rules:'Rule',roles:'Role',changes:'Change'};
 const tabs=document.querySelectorAll('[data-tab]');
 const size=50;
 let offset=0,filtered=data;
-const numbers=n=>n.toLocaleString('en-US');
+const numbers=n=>n.toLocaleString(lang==='uk'?'uk':'en-US');
 const resetFields=()=>{for(const key of Object.keys(fields))byId(key).value=''};
 function reset(){
   resetFields();
@@ -258,7 +267,7 @@ function refreshControls() {
     for(const key of selection){
       const select=byId(key);
       const chip=make('button',select.options[select.selectedIndex].text);
-      chip.title='Clear '+key;
+      chip.title=t('Clear filter');
       chip.append(icon('x'));
       chip.onclick=()=>{select.value='';update()};
       active.append(chip);
@@ -272,7 +281,8 @@ function render(expand) {
   byId('empty').hidden=!!filtered.length;
   document.querySelector('.labels').hidden=!filtered.length;
   document.querySelector('nav').hidden=!filtered.length;
-  byId('count').textContent=filtered.length===1?'1 check':numbers(offset+1)+'–'+numbers(offset+slice.length)+' of '+numbers(filtered.length)+' checks';
+  byId('count').textContent=filtered.length===1?t('1 check'):t('{from}–{to} of {all} checks')
+    .replace('{from}',numbers(offset+1)).replace('{to}',numbers(offset+slice.length)).replace('{all}',numbers(filtered.length));
   document.querySelector('.pages').hidden=filtered.length<=size;
   byId('page').textContent=(1+Math.floor(offset/size))+' / '+Math.ceil(filtered.length/size);
   byId('prev').disabled=offset===0;
@@ -284,7 +294,7 @@ function update(){
   const term=byId('q').value.trim().toLowerCase();
   const filters=Object.entries(fields).map(([key,value])=>[value,byId(key).value]).filter(pair=>pair[1]);
   filtered=!term&&!filters.length?data:data.filter(row=>filters.every(([key,v])=>row[key]===v) &&
-    (!term||Object.values(row).some(s=>s.toLowerCase().includes(term))||names[row.Check]?.toLowerCase().includes(term)));
+    (!term||Object.values(row).some(s=>s.toLowerCase().includes(term))||t(names[row.Check]||'').toLowerCase().includes(term)));
   refreshControls();
   render(filtered.length===1);
 }
@@ -292,7 +302,7 @@ for(const [id,key] of Object.entries(fields)){
   const select=byId(id);
   const values=new Set(data.map(row=>row[key]));
   for(const value of Array.from(values).sort()) {
-    const label=key==='Decision'?decisions[value][0]:key==='Rule'?value:capitalize(value);
+    const label=key==='Decision'?t(decisions[value][0]):key==='Rule'?value:capitalize(t(value));
     select.add(new Option(label,value));
   }
   select.onchange=update;
@@ -315,8 +325,8 @@ byId('prev').onclick=()=>turn(-1);
 byId('next').onclick=()=>turn(1);
 if(!data.length){
   document.querySelector('.tools').hidden=true;
-  byId('empty').querySelector('strong').textContent='No checks were recorded';
-  byId('empty').querySelector('span').textContent=capitalize(report.reason)+'.';
+  byId('empty').querySelector('strong').textContent=t('No checks were recorded');
+  byId('empty').querySelector('span').textContent=capitalize(report.explained)+'.';
   byId('clear').hidden=true;
 }
 render(topRow && (topRow.Decision!=='pass'||topRow.Change==='fixed'));
@@ -324,10 +334,12 @@ render(topRow && (topRow.Decision!=='pass'||topRow.Change==='fixed'));
 byId('print').onclick=()=>{closeMenus();window.print()};
 byId('share').onclick=()=>{
   closeMenus();
-  copy(['SEO Release Guard · '+report.verdict+' · '+report.profile,
-    report.baseline+' → '+report.build, byId('reason').textContent,
-    report.blockers+' blockers · '+report.fixed+' fixed · '+report.unknown+' unverified · '+report.warnings+' warnings'+(report.deferred?' · '+report.deferred+' after release':''),
-    byId('proof').textContent.trim()].join('\n'));
+  const counts=[[report.blockers,'blockers'],[report.fixed,'fixed'],[report.unknown,'unverified'],[report.warnings,'warnings']];
+  if(report.deferred) counts.push([report.deferred,'after release']);
+  copy(['SEO Release Guard · '+t(report.verdict)+' · '+report.profile,
+    report.baseline||report.build?report.baseline+' → '+report.build:'', byId('reason').textContent,
+    counts.map(([n,name])=>few?t(name)+': '+n:n+' '+name).join(' · '),
+    byId('proof').textContent.trim()].filter(Boolean).join('\n'));
 };
 // Quote every cell and neutralize spreadsheet formulas in website-derived values.
 function csvCell(value){
@@ -338,9 +350,13 @@ function csvCell(value){
 byId('csv').onclick=()=>{
   closeMenus();
   const columns=['Decision','URL','Case','Role','Rule','Check','Change','State','Expected','Before','Actual','Mode','Severity','Evidence'];
-  const parts=['\uFEFF'+columns.join(',')+'\r\n'];
+  // Excel splits columns by the separator of its own language.
+  const separator=few?';':',';
+  const named=new Set(['Decision','Role','Change','State','Mode','Severity']);
+  const cell=(row,key)=>csvCell(!few?row[key]:key==='Check'?t(names[row[key]]||row[key]):named.has(key)?t(row[key]):row[key]);
+  const parts=['\uFEFF'+columns.map(t).join(separator)+'\r\n'];
   for(let i=0;i<filtered.length;i+=1000){
-    parts.push(filtered.slice(i,i+1000).map(row=>columns.map(key=>csvCell(row[key])).join(',')+'\r\n').join(''));
+    parts.push(filtered.slice(i,i+1000).map(row=>columns.map(key=>cell(row,key)).join(separator)+'\r\n').join(''));
   }
   const href=URL.createObjectURL(new Blob(parts,{type:'text/csv;charset=utf-8'}));
   const link=make('a');

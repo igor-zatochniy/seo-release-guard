@@ -25,10 +25,7 @@ func scanTime(pages, rps int) time.Duration {
 
 // initContract writes guard.yaml and catalog.csv side by side and never
 // touches an existing contract unless asked to.
-func initContract(ctx context.Context, origin, config, sitemap string, pages int, force bool, deadline time.Duration, o guard.Options) (int, error) {
-	if deadline <= 0 {
-		return 3, errors.New("deadline must be positive")
-	}
+func initContract(ctx context.Context, origin, config, sitemap, table, lang string, status, pages int, force bool, deadline time.Duration, o guard.Options) (int, error) {
 	catalog := filepath.Join(filepath.Dir(config), "catalog.csv")
 	if filepath.Base(config) == "catalog.csv" {
 		return 3, errors.New("--config names the policy, the catalog is saved next to it as catalog.csv")
@@ -46,10 +43,23 @@ func initContract(ctx context.Context, origin, config, sitemap string, pages int
 			sitemaps = append(sitemaps, v)
 		}
 	}
+	var moves guard.Moves
+	if table != "" {
+		raw, err := guard.ReadFile(table, 32<<20)
+		if err == nil {
+			moves, err = guard.ReadMoves(raw, origin, status)
+		}
+		if err != nil {
+			return 3, err
+		}
+	}
+	if deadline == 0 {
+		deadline = scanTime(pages+len(moves.Rows), o.RPS)
+	}
 	ctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
-	fmt.Printf("Reading the sitemap and up to %d live pages, %d requests per second...\n", pages, o.RPS)
-	d, err := guard.NewDraft(ctx, origin, sitemaps, pages, o)
+	fmt.Printf("Reading the sitemap and up to %d live pages, %d requests per second...\n", pages+len(moves.Rows), o.RPS)
+	d, err := guard.NewDraft(ctx, origin, sitemaps, pages, moves, o)
 	if err != nil {
 		return 3, err
 	}
@@ -64,37 +74,61 @@ func initContract(ctx context.Context, origin, config, sitemap string, pages int
 			return 3, err
 		}
 	}
+	review := filepath.Join(filepath.Dir(config), "redirects-review.csv")
+	if len(d.Table)+len(d.Forgotten) > 0 {
+		if err = os.WriteFile(review, d.Review(lang), 0o644); err != nil {
+			return 3, err
+		}
+	} else if err = os.Remove(review); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return 3, err
+	}
 	roles := map[string]int{}
 	for _, c := range d.Plan.Cases {
 		roles[c.Role]++
 	}
 	var types []string
-	for _, role := range []string{"home", "category", "product", "page", "blog"} {
+	for _, role := range []string{"home", "category", "product", "page", "blog", "moved", "new", "removed"} {
 		if roles[role] > 0 {
 			types = append(types, fmt.Sprintf("%s %d", role, roles[role]))
 		}
 	}
-	fmt.Printf("\nSaved %s and %s\n%d of %d known pages (%s), %d rules\n", config, catalog,
-		len(d.Plan.Cases), d.Found, strings.Join(types, ", "), len(d.Plan.Policy.Rules))
+	fmt.Printf("\nSaved %s and %s\n%d addresses (%s), %d rules. The sitemap lists %d pages\n", config, catalog,
+		len(d.Plan.Cases), strings.Join(types, ", "), len(d.Plan.Policy.Rules), d.Found)
+	if moves.NewSite != "" {
+		fmt.Printf("\nThe table leads to %s. Only paths are compared. If the domain changes too, set public_origin in %s to the new address\n", moves.NewSite, config)
+	}
+	var rows []guard.Finding
+	for _, v := range d.Table {
+		name := v.Old
+		if v.Row > 0 {
+			name = fmt.Sprintf("row %d  %s", v.Row, v.Old)
+		}
+		rows = append(rows, guard.Finding{Path: name, Reason: v.Problem})
+	}
+	list("\nCorrect these rows of the redirect table:", rows)
+	list("\nThese pages are missing from the table, although most of their folder moves:", d.Forgotten)
+	if len(d.Table)+len(d.Forgotten) > 0 {
+		fmt.Println("The full list is in", review)
+	}
 	list("\nLeft out, check them by hand:", d.Skipped)
 	list("\nThe live site already fails here, so the contract reports these as warnings:", d.Existing)
-	limit := ""
-	if t := scanTime(len(d.Plan.Cases), o.RPS); t > defaultDeadline {
-		limit = fmt.Sprintf(" --deadline %dm", int(t.Minutes()))
-	}
 	dir := filepath.Dir(config)
 	// PowerShell only runs a program from the current folder with its path.
 	program := "seo-guard"
 	if runtime.GOOS == "windows" {
 		program = `.\seo-guard.exe`
 	}
+	report := ""
+	if lang != "en" {
+		report = " --lang " + lang
+	}
 	fmt.Printf(`
 Before the release, add --staging-closed if the preview is closed to crawlers:
-  %[7]s check --config %[1]s --production %[2]s --candidate PREVIEW_URL%[3]s --out %[4]s
+  %[6]s check --config %[1]s --production %[2]s --candidate PREVIEW_URL%[7]s --out %[3]s
 Right after the release, with the same contract:
-  %[7]s check --config %[1]s --baseline %[5]s --max-age 720h --candidate %[2]s%[3]s --out %[6]s
-`, quoted(config), d.Plan.Policy.PublicOrigin, limit, quoted(filepath.Join(dir, "before")),
-		quoted(filepath.Join(dir, "before", "baseline.json")), quoted(filepath.Join(dir, "after")), program)
+  %[6]s check --config %[1]s --baseline %[4]s --max-age 720h --candidate %[2]s%[7]s --out %[5]s
+`, quoted(config), d.Plan.Policy.PublicOrigin, quoted(filepath.Join(dir, "before")),
+		quoted(filepath.Join(dir, "before", "baseline.json")), quoted(filepath.Join(dir, "after")), program, report)
 	return 0, nil
 }
 

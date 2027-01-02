@@ -94,7 +94,7 @@ func TestTenThousandURLs(t *testing.T) {
 	if r.Code != 1 || r.Requests != 20002 || r.Received != n || len(r.Rows) != n*4 || r.Blockers != 1 || !strings.Contains(r.Summary(), "/product/9999/") {
 		t.Fatal(r.Summary())
 	}
-	if err := r.Write(t.TempDir()); err != nil {
+	if err := r.Write(t.TempDir(), "en"); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("elapsed incl. HTML and JSON %v, %d HTTP requests, %d checks, caught final URL", time.Since(started), r.Requests, len(r.Rows))

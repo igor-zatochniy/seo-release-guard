@@ -23,7 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const Version = "1.1.0"
+const Version = "1.2.0"
 const Day = "2006-01-02"
 
 var ident = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$`)
@@ -89,7 +89,7 @@ func boundedRead(r io.Reader, size int64) ([]byte, error) {
 	}
 	return b, err
 }
-func readFile(file string, size int64) ([]byte, error) {
+func ReadFile(file string, size int64) ([]byte, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		return nil, err
@@ -99,7 +99,7 @@ func readFile(file string, size int64) ([]byte, error) {
 }
 
 func Load(file string) (*Plan, error) {
-	raw, err := readFile(file, 1<<20)
+	raw, err := ReadFile(file, 1<<20)
 	if err != nil {
 		return nil, err
 	}

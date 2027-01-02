@@ -37,14 +37,40 @@ Use the stable case ID for references. `redirect` is the target case ID for a 30
 `seo-guard init --production https://shop.example --config client/guard.yaml` writes `guard.yaml` and `catalog.csv` into `client/`.
 
 1. The sitemap comes from `--sitemap`, then from `robots.txt`, then from `/sitemap.xml`, `/sitemap_index.xml` and `/wp-sitemap.xml`.
-2. The home page is always included. The rest of `--pages` (200 by default) is shared between categories, products, other pages and blog posts. Pages closer to the root come first, so main sections are not crowded out by filter pages, and a level that does not fit is sampled evenly. The same map gives the same selection. Page types come from sitemap file names, parent folders, pages with other pages below them and product markup.
+2. The home page is always included. The rest of `--pages` (300 by default) is shared between categories, products, other pages and blog posts. Pages closer to the root come first, so main sections are not crowded out by filter pages, and a level that does not fit is sampled evenly. The same map gives the same selection. Page types come from sitemap file names, parent folders, pages with other pages below them and product markup.
 3. Each selected page is requested once under the robots.txt rules and the same rate limit as a check. The deadline grows with `--pages` unless you set `--deadline`.
 4. Pages that do not answer with HTTP 200 stay out of the catalog and are listed with the reason.
 5. A rule gets `mode: require` when every live page passes it. Otherwise it gets `mode: no_regression`.
 
 The result describes the site as it is today. It does not know which pages earn money, and it does not add rules for hreflang, sitemaps or product markup. Add those by hand where they matter. `init` never replaces an existing contract without `--force`.
 
-When an address changes, keep both pages in the catalog and update `required_cases`:
+### Redirect table
+
+`--redirects FILE` adds a table of old and new addresses on top of `--pages`, so no row is dropped.
+
+- The file is CSV in UTF-8 with commas, semicolons or tabs. A header, a title line and extra columns are fine. The first two columns with addresses are the old and the new one, unless the header names them the other way round. Save an Excel workbook as CSV first.
+- Addresses can be full or start with a slash. `http`, `https` and `www` make no difference.
+- The expected code is 301. `--redirect-status` changes it for the whole table, and a column with codes changes it per row. An empty new address with 404 or 410 in that column means a removed page.
+- If most new addresses are on another domain, Guard compares paths and reminds you to set `public_origin`.
+
+An old page becomes `moved` and keeps its robots.txt check, because Google has to open an address to follow its redirect. A new page gets the role `new`, or keeps its own role if the live site already serves it. New pages must pass every rule even if the live site has old defects.
+
+Some rows need a person. They are printed and saved to `redirects-review.csv` next to the contract:
+
+| Found in the table | What Guard does |
+|---|---|
+| A chain, `/a` to `/b` and `/b` to `/c` | Expects one redirect from `/a` to `/c` |
+| A loop, a pattern such as `/blog/*`, an address of another site, a missing new address | Leaves the row out |
+| One old address with two targets | Uses the first row |
+| An old address that the live site does not open | Checks the redirect anyway |
+| Several pages that lead to the home page | Checks them anyway |
+| Pages without a row in a folder that mostly moves | Expects them at the old address |
+
+Correct the table and run `init` again with `--force`.
+
+### Addresses by hand
+
+When a single address changes, keep both pages in the catalog and update `required_cases`:
 
 ```csv
 green-matcha,moved,/green/matcha/,301,,matcha,,,,,,,
@@ -151,7 +177,7 @@ sampling:
   pinned: [top-seller-uk, top-seller-en]
 ```
 
-- Defaults per environment are 4 workers, 2 HTTP requests per second, one retry, a 10-second attempt timeout and a 3-minute shared run deadline. Adjust `--workers`, `--rps`, `--retries`, `--timeout` and `--deadline` to match your infrastructure. Browser traffic is separate.
+- Defaults per environment are 4 workers, 2 HTTP requests per second, one retry, a 10-second attempt timeout and a shared run deadline of 3 minutes, which grows with the catalog. Adjust `--workers`, `--rps`, `--retries`, `--timeout` and `--deadline` to match your infrastructure. Browser traffic is separate.
 - The link check budgets 64 MiB per page for URL resolution, counting the base URL and each potentially query-bearing link together. Exceeding this budget leaves the link check unverified. Other checks can still use the page.
 - Origins are operator inputs. The HTTP client restricts resolved network destinations, never follows redirects automatically and never fetches a canonical target outside the approved plan. `--local` is limited to literal loopback origins. Use an isolated approved ingress for private staging.
 - Optional `SEO_GUARD_PRODUCTION_AUTH` and `SEO_GUARD_CANDIDATE_AUTH` contain the complete Authorization header value for their own HTTPS origin. Never pass credentials to an origin supplied by PR code. These headers are not forwarded to the browser.

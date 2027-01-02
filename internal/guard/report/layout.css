@@ -90,6 +90,21 @@ em{font-style:normal;color:var(--tint)}
 h2{font-size:21px;line-height:1.25;letter-spacing:-.045em;font-weight:640;display:flex;align-items:center;gap:10px}
 .number{background:var(--line);color:var(--text)}
 .panel{border-radius:16px}
+.fixes{border-radius:16px;padding:4px 24px;overflow-wrap:anywhere}
+.fixes article{padding:19px 0 20px}
+.fixes article+article{border-top:1px solid var(--line)}
+.fix-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+h3{margin:0;font-size:16px;line-height:1.4;font-weight:620;letter-spacing:-.03em}
+h3 .number{margin-left:4px;white-space:nowrap}
+.fix-head .badge{flex:none}
+.fixes p{max-width:76ch;margin-top:3px;color:var(--muted);font-size:13.5px}
+.fixes ul{list-style:none;margin:0;padding:0}
+.fixes p+ul{margin-top:12px}
+.fixes li{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:2px 24px;padding:7px 0;border-top:1px solid var(--hair)}
+.fixes li small{display:flex;flex-wrap:wrap;gap:2px 20px;font-size:13px;color:var(--muted)}
+.fixes li b{font-weight:550;color:var(--text)}
+.fixes details summary{display:inline-flex;align-items:center;gap:7px;min-height:34px;color:var(--muted);font-weight:550;font-size:13px}
+.fixes details summary:hover{color:var(--ink)}
 .tools{padding:0 22px;gap:14px;min-height:72px}
 .tabs{gap:24px;align-self:stretch}
 .tabs button{height:100%;position:relative;background:transparent;font-weight:550;color:var(--muted);white-space:nowrap;font-size:13px}
@@ -202,6 +217,7 @@ dialog dt,.license{color:var(--muted)}
  .metric{padding:0 15px}
  .metric>div{font-size:12px;gap:5px}
  .stats{grid-template-columns:1.1fr .9fr .83fr .99fr 1.25fr}
+ :lang(uk) .stats{grid-template-columns:1.05fr 1.1fr 1.02fr 1.02fr 1.1fr}
  .builds{display:grid;gap:8px}
  .builds>div>span:first-child{min-width:72px}
  .builds>.ic{display:none}
@@ -235,6 +251,10 @@ dialog dt,.license{color:var(--muted)}
  .metric small{font-size:15px}
  .metric .ic{display:none}
  .section-head{margin:16px 3px 8px}
+ .fixes{padding-inline:16px}
+ .fixes li{grid-template-columns:1fr}
+ .fix-head{flex-direction:column;gap:7px}
+ .fixes p{margin-top:9px}
  h2{font-size:18px}
  .number{font-size:11px}
  .row{position:relative;grid-template-columns:1fr auto;gap:10px;padding:16px}
@@ -243,7 +263,7 @@ dialog dt,.license{color:var(--muted)}
  .rule{grid-row:3;grid-column:1/-1;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:12px}
  .rule small{margin:0}
  .delta{grid-column:2;grid-row:1;margin-right:28px;font-size:12px}
- .caret{position:absolute;right:15px;top:21px}
+ .row .caret{position:absolute;right:15px;top:21px}
  .labels{display:none}
  .detail{padding-inline:14px}
  .comparison{display:block}
@@ -274,7 +294,7 @@ dialog dt,.license{color:var(--muted)}
  h1{font-size:clamp(26px,7.2vw,35px);max-width:74%;margin-top:16px}
  #reason{font-size:12.5px;max-width:71%;min-height:38px}
  .builds{padding-top:13px;border-top:1px solid #ffffff20;margin-top:15px}
- .stats{grid-template-columns:1fr 1fr;padding:0 16px 5px}
+ .stats,:lang(uk) .stats{grid-template-columns:1fr 1fr;padding:0 16px 5px}
  .metric.total{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;padding:13px 0}
  .metric+.metric{border:0;border-top:1px solid var(--hair);padding:12px 0;display:flex;align-items:center;justify-content:space-between;gap:6px}
  .metric:nth-child(even){margin-right:13px}
@@ -341,6 +361,6 @@ dialog dt,.license{color:var(--muted)}
  .hero{background:#161b25}
  .intro{width:100%}
  .overview{margin-top:0}
- #results details,.comparison{break-inside:avoid}
+ #results details,.comparison,.fixes li{break-inside:avoid}
  .card{box-shadow:none}
 }

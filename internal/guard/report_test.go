@@ -23,7 +23,7 @@ func TestReportOrderAndEscaping(t *testing.T) {
 	const unsafeValue = "</script><script>document.write(1)</script>"
 	r.Build, r.Reason, r.Rows[0].Evidence = unsafeValue, unsafeValue, unsafeValue
 	original := append([]Row(nil), r.Rows...)
-	if err := r.Write(dir); err != nil {
+	if err := r.Write(dir, "en"); err != nil {
 		t.Fatal(err)
 	}
 	html, err := os.ReadFile(filepath.Join(dir, "report.html"))

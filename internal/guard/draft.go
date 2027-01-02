@@ -26,12 +26,15 @@ type Draft struct {
 	Found     int       // Unique sitemap pages before selection.
 	Skipped   []Finding // Left out because the live site does not serve them with 200.
 	Existing  []Finding // In the contract, with a defect that the live site already has.
+	Forgotten []Finding // Sitemap pages from moving folders without a row in the table.
+	Table     []TableIssue
 	Sitemaps  []string
 }
 
 // NewDraft reads the sitemap, selects up to limit pages across page types and
-// scans each of them once on the live site.
-func NewDraft(ctx context.Context, origin string, sitemaps []string, limit int, o Options) (*Draft, error) {
+// scans each of them once on the live site. Every row of the redirect table
+// comes on top of that selection.
+func NewDraft(ctx context.Context, origin string, sitemaps []string, limit int, moves Moves, o Options) (*Draft, error) {
 	if limit < 1 || limit > 10000 {
 		return nil, errors.New("pages must be between 1 and 10000")
 	}
@@ -40,17 +43,58 @@ func NewDraft(ctx context.Context, origin string, sitemaps []string, limit int, 
 		return nil, err
 	}
 	o.Closed, o.AmbiguousHeaders, o.BrowserScript = false, false, ""
-	d := &Draft{}
+	d := &Draft{Table: moves.Issues}
 	paths, err := d.discover(ctx, origin, sitemaps, o)
 	if err != nil {
 		return nil, err
 	}
 	d.Found = len(paths)
 	cases := make([]Case, 0, limit)
-	used := map[string]bool{}
+	used, ids := map[string]bool{}, map[string]string{}
 	nameSections(paths)
-	for _, page := range selectPages(paths, limit) {
-		cases = append(cases, Case{ID: caseID(page.path, used), Role: page.role, Path: page.path, Status: 200})
+	add := func(page foundPage) {
+		if ids[page.path] == "" {
+			ids[page.path] = caseID(page.path, used)
+			cases = append(cases, Case{ID: ids[page.path], Role: page.role, Path: page.path, Status: 200})
+		}
+	}
+	known := make(map[string]foundPage, len(paths))
+	for _, page := range paths {
+		known[page.path] = page
+	}
+	live := func(path string) foundPage {
+		if page, ok := known[path]; ok {
+			return page
+		}
+		return foundPage{path, pageRole("", path)}
+	}
+	inTable, byOld := map[string]bool{}, map[string]Move{}
+	for _, m := range moves.Rows {
+		inTable[m.Old] = true
+		if m.New != m.Old {
+			byOld[m.Old] = m
+		}
+		if _, ok := known[m.New]; ok {
+			inTable[m.New] = true
+		}
+	}
+	forgotten := moves.uncovered(paths)
+	for _, page := range forgotten {
+		inTable[page.path] = true
+		d.Forgotten = append(d.Forgotten, Finding{safePath(page.path), "no row in the table"})
+	}
+	rest := slices.DeleteFunc(slices.Clone(paths), func(page foundPage) bool { return inTable[page.path] && page.path != "/" })
+	for _, page := range selectPages(rest, limit) {
+		add(page)
+	}
+	for _, page := range forgotten {
+		add(page)
+	}
+	for _, m := range moves.Rows {
+		add(live(m.Old))
+		if page, ok := known[m.New]; ok && byOld[m.New].Old == "" {
+			add(page)
+		}
 	}
 	// The first contract asks every page for a healthy answer. The live
 	// answers then show which expectations the site does not meet today.
@@ -58,13 +102,13 @@ func NewDraft(ctx context.Context, origin string, sitemaps []string, limit int, 
 	if err != nil {
 		return nil, err
 	}
-	live, err := p.Scan(ctx, origin, "", o)
+	today, err := p.Scan(ctx, origin, "", o)
 	if err != nil {
 		return nil, err
 	}
-	kept := cases[:0]
+	var kept, leaving []Case
 	for _, c := range cases {
-		f := live.Pages[c.ID]
+		f := today.Pages[c.ID]
 		reason := ""
 		switch {
 		case f.Problem == "time budget exhausted":
@@ -76,6 +120,18 @@ func NewDraft(ctx context.Context, origin string, sitemaps []string, limit int, 
 		case f.Status != 200:
 			reason = fmt.Sprintf("HTTP %d", f.Status)
 		}
+		if m, ok := byOld[c.Path]; ok {
+			// The redirect is checked either way. A dead address often means
+			// a typing error, so the table still needs another look.
+			if f.Status >= 300 && f.Status < 400 {
+				reason = fmt.Sprintf("already redirects, HTTP %d", f.Status)
+			}
+			if reason != "" {
+				d.Table = append(d.Table, TableIssue{m.Row, m.Old, m.New, "the live site does not open the old address: " + reason})
+			}
+			leaving = append(leaving, c)
+			continue
+		}
 		if reason != "" {
 			d.Skipped = append(d.Skipped, Finding{safePath(c.Path), reason})
 			continue
@@ -86,20 +142,47 @@ func NewDraft(ctx context.Context, origin string, sitemaps []string, limit int, 
 		}
 		kept = append(kept, c)
 	}
-	if len(kept) == 0 {
+	if len(kept) == 0 && len(leaving) == 0 {
 		return nil, fmt.Errorf("no live page answered with HTTP 200, first answer: %s", d.Skipped[0].Reason)
 	}
 	failing := map[string]bool{}
 	for _, r := range p.Policy.Rules[1:] {
-		for _, c := range kept {
-			if got := p.observe(live, r, c); got.state != "pass" {
+		pages := kept
+		if r.Check == "robots" {
+			pages = append(slices.Clone(kept), leaving...)
+		}
+		for _, c := range pages {
+			if got := p.observe(today, r, c); got.state != "pass" {
 				failing[r.ID] = true
 				reason, _, _ := strings.Cut(got.actual, " [evidence ")
 				d.Existing = append(d.Existing, Finding{safePath(c.Path), r.Check + ": " + reason})
 			}
 		}
 	}
-	d.Plan, err = d.render(origin, kept, failing)
+	open := map[string]bool{}
+	for _, c := range kept {
+		open[c.Path] = true
+	}
+	var fresh []Case
+	for _, c := range leaving {
+		m := byOld[c.Path]
+		c.Role, c.Status = "moved", m.Status
+		if m.New == "" {
+			c.Role = "removed"
+		} else {
+			if !open[m.New] {
+				open[m.New] = true
+				if ids[m.New] == "" {
+					ids[m.New] = caseID(m.New, used)
+				}
+				fresh = append(fresh, Case{ID: ids[m.New], Role: "new", Path: m.New, Status: 200})
+			}
+			c.Redirect = ids[m.New]
+		}
+		kept = append(kept, c)
+	}
+	slices.SortStableFunc(d.Table, func(a, b TableIssue) int { return a.Row - b.Row })
+	d.Plan, err = d.render(origin, append(kept, fresh...), failing)
 	return d, err
 }
 
@@ -372,8 +455,10 @@ func (d *Draft) render(origin string, cases []Case, failing map[string]bool) (*P
 # Review it before the first check:
 #   - add the pages that bring the most traffic if they are missing,
 #   - remove pages that the new site drops on purpose.
-# If an address changes, add the new page to catalog.csv. Then give the old one
-# the role moved, status 301 and the ID of the new page in the redirect column.
+# If addresses change, run init again with --redirects and the table of old and
+# new addresses. To add one by hand, put the new page into catalog.csv with the
+# role new. Then give the old one the role moved, status 301 and the ID of the
+# new page in the redirect column.
 # Update required_cases after every change in the catalog.
 # mode: require       every page must pass.
 # mode: no_regression the live site already fails somewhere. Old defects stay
@@ -386,26 +471,42 @@ required_cases: %[3]d
 rules:
   - {id: HTTP, check: http}
 `, origin, profile[:min(len(profile), 100)], len(cases))
+	has := func(role string) bool {
+		return slices.ContainsFunc(cases, func(c Case) bool { return c.Role == role })
+	}
 	// Redirects have no HTML. Named roles keep them out of the page rules.
 	var roles []string
 	for _, role := range pageRoles {
-		if slices.ContainsFunc(cases, func(c Case) bool { return c.Role == role }) {
+		if has(role) {
 			roles = append(roles, role)
 		}
 	}
 	for _, r := range [][3]string{{"CANONICAL", "canonical", "self"}, {"ROBOTS", "robots", "allow"}, {"INDEX", "indexing", "open"}} {
-		mode := "require"
-		if failing[r[0]] {
-			mode = "no_regression"
+		own, mode := slices.Clone(roles), "require"
+		if r[1] == "robots" && has("moved") {
+			own = append(own, "moved") // Google must be able to open an address to follow its redirect.
 		}
-		fmt.Fprintf(&y, "  - {id: %s, check: %s, expect: %s, mode: %s, roles: [%s]}\n", r[0], r[1], r[2], mode, strings.Join(roles, ", "))
+		line := func(id, mode string, roles []string) {
+			if len(roles) > 0 {
+				fmt.Fprintf(&y, "  - {id: %s, check: %s, expect: %s, mode: %s, roles: [%s]}\n", id, r[1], r[2], mode, strings.Join(roles, ", "))
+			}
+		}
+		if !failing[r[0]] {
+			if has("new") {
+				own = append(own, "new")
+			}
+		} else if mode = "no_regression"; has("new") {
+			// A new page has no past defects to tolerate.
+			line("NEW-"+r[0], "require", []string{"new"})
+		}
+		line(r[0], mode, own)
 	}
 	var b bytes.Buffer
 	w := csv.NewWriter(&b)
 	_ = w.Write(strings.Split(CSVHeader, ","))
 	for _, c := range cases {
 		row := make([]string, strings.Count(CSVHeader, ",")+1)
-		row[0], row[1], row[2], row[3] = c.ID, c.Role, c.Path, fmt.Sprint(c.Status)
+		row[0], row[1], row[2], row[3], row[5] = c.ID, c.Role, c.Path, fmt.Sprint(c.Status), c.Redirect
 		_ = w.Write(row)
 	}
 	w.Flush()

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,8 +181,68 @@ func TestInitThenCheckClosedStaging(t *testing.T) {
 	try(3, check(live, "public", "--staging-closed")...)
 }
 
+func TestInitWithRedirectTable(t *testing.T) {
+	serve := func(moved bool) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			self, page := "http://"+r.Host, "/old/"
+			if moved {
+				page = "/new/"
+			}
+			switch {
+			case r.URL.Path == "/robots.txt":
+				fmt.Fprint(w, "User-agent: *\nAllow: /\n")
+			case r.URL.Path == "/sitemap.xml":
+				fmt.Fprintf(w, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>%s/</loc></url><url><loc>%[1]s/old/</loc></url></urlset>`, self)
+			case moved && r.URL.Path == "/old/":
+				http.Redirect(w, r, self+"/new/", http.StatusPermanentRedirect)
+			case r.URL.Path == "/" || r.URL.Path == page:
+				w.Header().Set("Content-Type", "text/html")
+				fmt.Fprintf(w, `<html><head><link rel="canonical" href="%s%s"></head></html>`, self, r.URL.Path)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	live, next := serve(false), serve(true)
+	dir := t.TempDir()
+	config, table, review := filepath.Join(dir, "guard.yaml"), filepath.Join(dir, "map.csv"), filepath.Join(dir, "redirects-review.csv")
+	setup := []string{"init", "--local", "--rps", "500", "--production", live.URL, "--config", config, "--redirects", table, "--redirect-status", "308", "--lang", "uk"}
+	check := []string{"check", "--local", "--rps", "500", "--config", config, "--production", live.URL, "--candidate", next.URL, "--staging-closed", "--lang", "uk", "--out", filepath.Join(dir, "out")}
+	for _, step := range []struct {
+		table, review string
+		args          []string
+		code          int
+	}{
+		{"", "", setup, 3},
+		{"Стара;Нова\n/old/;/new/\n/typo/;/new/\n", "3;/typo/;/new/;стара адреса не відкривається на чинному сайті: HTTP 404", setup, 0},
+		{"", "", check, 1}, // The new site does not redirect the address with a typing error.
+		{"Стара;Нова\n/old/;/new/\n", "", append(setup, "--force"), 0},
+		{"", "", check, 0},
+		{"", "", append(check, "--lang", "pl"), 3},
+	} {
+		if step.table != "" {
+			if err := os.WriteFile(table, []byte(step.table), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rc, err := run(t.Context(), step.args)
+		if rc != step.code {
+			t.Fatalf("%v: got %d %v, want %d", step.args, rc, err, step.code)
+		}
+		if step.table == "" {
+			continue
+		}
+		raw, err := os.ReadFile(review)
+		if step.review == "" && !os.IsNotExist(err) || step.review != "" && !strings.Contains(string(raw), step.review) {
+			t.Fatalf("review: %v\n%s", err, raw)
+		}
+	}
+}
+
 func TestScanTime(t *testing.T) {
-	for pages, want := range map[int]time.Duration{1: 3 * time.Minute, 200: 4 * time.Minute, 1000: 14 * time.Minute} {
+	for pages, want := range map[int]time.Duration{1: 3 * time.Minute, 200: 4 * time.Minute, 300: 5 * time.Minute, 1000: 14 * time.Minute} {
 		if got := scanTime(pages, 2); got != want {
 			t.Errorf("%d pages: %s, want %s", pages, got, want)
 		}
