@@ -333,6 +333,41 @@ func TestDraftSelection(t *testing.T) {
 	}
 }
 
+// One flat list for every page type and two languages, with far more filter
+// pages than sections, as large shop platforms publish it.
+func TestDraftPrefersSectionsToFilters(t *testing.T) {
+	var paths []string
+	for _, lang := range []string{"/ru", ""} {
+		for i := range 60 {
+			paths = append(paths, fmt.Sprintf("%s/product/tea-%d", lang, i), fmt.Sprintf("%s/tea/f/country=%d", lang, i), fmt.Sprintf("%s/tea/green/f/kind=%d", lang, i))
+		}
+		paths = append(paths, lang+"/blog", lang+"/blog/how-to-brew", lang+"/contacts", lang+"/delivery", lang+"/tea/green", lang+"/tea", lang+"/gifts")
+	}
+	paths = append(paths, "/ru")
+	srv := shop{robots: "User-agent: *\n", maps: map[string][]string{"/sitemap.xml": paths}}.start(t)
+	d, err := guard.NewDraft(t.Context(), srv.URL, nil, 40, options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles := map[string]string{}
+	count := map[string]int{}
+	for _, c := range d.Plan.Cases {
+		roles[c.Path] = c.Role
+		count[c.Role]++
+	}
+	for path, role := range map[string]string{
+		"/": "home", "/ru": "home", "/tea": "category", "/ru/tea": "category", "/tea/green": "category", "/ru/tea/green": "category",
+		"/gifts": "page", "/contacts": "page", "/ru/delivery": "page", "/blog": "blog", "/ru/blog/how-to-brew": "blog",
+	} {
+		if roles[path] != role {
+			t.Errorf("%s: %q, want %q", path, roles[path], role)
+		}
+	}
+	if len(d.Plan.Cases) != 40 || count["product"] == 0 {
+		t.Errorf("%d pages: %v", len(d.Plan.Cases), count)
+	}
+}
+
 func TestDraftExplainsUnusableSites(t *testing.T) {
 	other := shop{robots: openRobots, maps: teaMaps}.start(t)
 	redirect := httptest.NewServer(http.RedirectHandler(other.URL+"/robots.txt", http.StatusMovedPermanently))

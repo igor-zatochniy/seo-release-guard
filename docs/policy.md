@@ -37,7 +37,7 @@ Use the stable case ID for references. `redirect` is the target case ID for a 30
 `seo-guard init --production https://shop.example --config client/guard.yaml` writes `guard.yaml` and `catalog.csv` into `client/`.
 
 1. The sitemap comes from `--sitemap`, then from `robots.txt`, then from `/sitemap.xml`, `/sitemap_index.xml` and `/wp-sitemap.xml`.
-2. The home page is always included. The rest of `--pages` (200 by default) is shared between categories, products, other pages and blog posts, and spread evenly over each group. The same map gives the same selection. Page types come from sitemap file names, parent folders and product markup.
+2. The home page is always included. The rest of `--pages` (200 by default) is shared between categories, products, other pages and blog posts. Pages closer to the root come first, so main sections are not crowded out by filter pages, and a level that does not fit is sampled evenly. The same map gives the same selection. Page types come from sitemap file names, parent folders, pages with other pages below them and product markup.
 3. Each selected page is requested once under the robots.txt rules and the same rate limit as a check. The deadline grows with `--pages` unless you set `--deadline`.
 4. Pages that do not answer with HTTP 200 stay out of the catalog and are listed with the reason.
 5. A rule gets `mode: require` when every live page passes it. Otherwise it gets `mode: no_regression`.

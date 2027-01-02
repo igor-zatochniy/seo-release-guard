@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -47,6 +48,7 @@ func NewDraft(ctx context.Context, origin string, sitemaps []string, limit int, 
 	d.Found = len(paths)
 	cases := make([]Case, 0, limit)
 	used := map[string]bool{}
+	nameSections(paths)
 	for _, page := range selectPages(paths, limit) {
 		cases = append(cases, Case{ID: caseID(page.path, used), Role: page.role, Path: page.path, Status: 200})
 	}
@@ -247,8 +249,73 @@ func pageRole(source, path string) string {
 	return "page"
 }
 
-// selectPages shares the limit between page types and spreads each share over
-// the whole map. The same map always gives the same pages.
+var languageFolder = regexp.MustCompile(`^[a-z]{2}(-[a-z]{2})?$`)
+
+// segments drops the query, the trailing slash and a leading language folder.
+func segments(path string) []string {
+	path, _, _ = strings.Cut(path, "?")
+	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
+	if len(parts) > 0 && languageFolder.MatchString(parts[0]) {
+		return parts[1:]
+	}
+	return parts
+}
+
+// nameSections finds what file and folder names cannot tell: the home page of
+// each language, and sections, which are pages with other pages below them.
+func nameSections(pages []foundPage) {
+	parents := map[string]bool{}
+	for _, page := range pages {
+		path, _, _ := strings.Cut(page.path, "?")
+		path = strings.TrimSuffix(path, "/")
+		for i := strings.LastIndex(path, "/"); i > 0; i = strings.LastIndex(path, "/") {
+			if path = path[:i]; parents[path] {
+				break
+			}
+			parents[path] = true
+		}
+	}
+	for i := range pages {
+		page := &pages[i]
+		parts := segments(page.path)
+		switch {
+		case len(parts) == 0 && !strings.Contains(page.path, "?"):
+			page.role = "home"
+		case page.role == "page" && parents[strings.TrimSuffix(page.path, "/")]:
+			page.role = "category"
+			if anyPrefix(words(parts[len(parts)-1]), "blog", "article", "news") {
+				page.role = "blog"
+			}
+		}
+	}
+}
+
+// spread takes whole levels from the root down while they fit, since main
+// sections sit there, and then samples the first level that does not fit.
+func spread(pages []foundPage, n int) []foundPage {
+	levels := map[int][]foundPage{}
+	deepest := 0
+	for _, page := range pages {
+		depth := len(segments(page.path))
+		levels[depth] = append(levels[depth], page)
+		deepest = max(deepest, depth)
+	}
+	var out []foundPage
+	for depth := 0; depth <= deepest && len(out) < n; depth++ {
+		level, left := levels[depth], n-len(out)
+		if len(level) <= left {
+			out = append(out, level...)
+			continue
+		}
+		for i := range left {
+			out = append(out, level[i*len(level)/left])
+		}
+	}
+	return out
+}
+
+// selectPages shares the limit between page types. The same map always gives
+// the same pages.
 func selectPages(pages []foundPage, limit int) []foundPage {
 	byRole := map[string][]foundPage{}
 	for _, page := range pages {
@@ -265,9 +332,7 @@ func selectPages(pages []foundPage, limit int) []foundPage {
 	}
 	var out []foundPage
 	for _, role := range pageRoles {
-		for i := range quota[role] {
-			out = append(out, byRole[role][i*len(byRole[role])/quota[role]])
-		}
+		out = append(out, spread(byRole[role], quota[role])...)
 	}
 	return out
 }
