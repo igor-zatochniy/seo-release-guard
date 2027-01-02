@@ -12,9 +12,7 @@ A product team needs to fix eight variant canonicals. Seven now point at the rig
 
 [Download](https://github.com/igor-zatochniy/seo-release-guard/releases/latest) · [Start with a new site](#start-with-a-new-site) · [Watch the demo](docs/releases/v1.0.6/demo.gif) · [Run it locally](#run-the-demo) · [Write a policy](docs/policy.md) · [Protect a deployment](docs/github-actions.md) · [Design and tests](docs/design.md)
 
-**Next release, v1.3.0:** the report explains the decision in one sentence, shows the next step for each outcome and copies a ready task for a developer. Build from source to use it today.
-
-**New in v1.2.0:** [a redirect table as input](#when-addresses-change), a list of fixes in every report and [reports in Ukrainian](#reports-in-ukrainian). Snapshots from 1.1.0 still work. Upgrading from an older version? See the [upgrade notes](docs/github-actions.md#upgrading-to-120).
+**New in v1.3.0:** the report explains the decision in one sentence, shows the next step for each outcome and copies a ready task for a developer. Contracts and snapshots from 1.1.0 and 1.2.0 still work. Upgrading from an older version? See the [upgrade notes](docs/github-actions.md#upgrading-to-130).
 
 ## Run the demo
 
