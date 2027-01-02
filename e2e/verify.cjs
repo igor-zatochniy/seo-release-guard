@@ -73,6 +73,8 @@ function demo(scenario,code,ui=true){
   const focused=id=>page.waitForFunction(id=>document.activeElement.id===id,id);
   async function checkLayout(width){
    await page.setViewportSize({width,height:820});
+   // The header is fullest at the top, before the verdict replaces the name.
+   await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
    assert.ok(await page.evaluate(()=>{
     const shield=document.querySelector('.art use[href="#plate"]:not(clipPath use)').getBoundingClientRect();
     const hero=document.querySelector('.hero').getBoundingClientRect();

@@ -403,7 +403,7 @@ dialog dt,.license{color:var(--muted)}
  #page{display:none}
 }
 @media(max-width:350px){
- .compact #export{font-size:0;gap:0}
+ #export{font-size:0;gap:0}
  h1{font-size:30px}
  .art{width:270px;right:-38px;top:-1px}
  .tabs{gap:6px}
