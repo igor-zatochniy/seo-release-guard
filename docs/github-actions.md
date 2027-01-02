@@ -2,6 +2,12 @@
 
 The verification workflow in this project tests the checker against synthetic pages. The separate storefront workflow is designed for a shop pipeline. It needs the shop's actual deployment IDs, origins and reviewed policy.
 
+## Upgrading to 1.2.0
+
+Snapshots from 1.1.0 and existing contracts work as they are, and the browser adapter has not changed. `result.json`, `summary.md` and exit codes keep their format.
+
+Two things can look different. A planned redirect or a page that appears on purpose no longer counts as **Fixed**, and `fixes.txt` appears next to the report when something needs attention. It lists page addresses and observed values, so treat it like the report if you upload artifacts.
+
 ## Upgrading to 1.1.0
 
 `--staging-closed` is for manual checks of a closed preview. The composite action does not offer it, and a closed preview never counts as a verified build. Let the pipeline reach an open, production-like preview instead.
